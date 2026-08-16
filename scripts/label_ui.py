@@ -95,6 +95,7 @@ b.chip{display:inline-block;width:9px;height:9px;border-radius:2px;margin:0 5px 
 const COLORS = __COLORS__, ORDER = __ORDER__;
 const EVENTS = __EVENTS__, EVENT_COLORS = __EVENT_COLORS__;
 const EVENT_KEYS = ['q', 'w', 'e'];              // one per EVENTS entry
+const LEFT = '#60a5fa', RIGHT = '#f472b6';       // gripper, cutter
 const PHASE_LANE = 46, PIN_LANE = [58, 76];
 const $ = s => document.querySelector(s);
 const video = $('#video'), strip = $('#strip'), ctx = strip.getContext('2d');
@@ -239,14 +240,23 @@ function draw(){
   });
   ctx.fillStyle = '#8b9bb0'; ctx.fillText('derived', 4, 57);
 
-  const trace = (pts, top, h, max, color, label) => {
+  const line = (pts, top, h, max, color) => {
+    if (!pts.length) return;
     ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath();
     pts.forEach(([f, v], i) => { const x = X(f), y = top + h - Math.min(v / max, 1) * h;
       i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
-    ctx.stroke(); ctx.fillStyle = color; ctx.fillText(label, 4, top + 9);
+    ctx.stroke();
   };
-  trace(S.grip, 84, 34, 100, '#60a5fa', 'left grip');
-  trace(S.speed, 126, 40, 60, '#f59e0b', 'left speed 0–60 mm/s');
+  const panel = (label, top, h, max, l, r) => {
+    line(l, top, h, max, LEFT); line(r, top, h, max, RIGHT);
+    ctx.fillStyle = '#8b9bb0'; ctx.fillText(label, 4, top + 9);
+    const w = ctx.measureText(label).width;
+    ctx.fillStyle = LEFT;  ctx.fillText('left', 10 + w, top + 9);
+    ctx.fillStyle = RIGHT; ctx.fillText('right', 12 + w + ctx.measureText('left').width,
+                                        top + 9);
+  };
+  panel('grip 0–100', 84, 34, 100, S.grip_l, S.grip_r);
+  panel('speed 0–60 mm/s', 126, 40, 60, S.speed_l, S.speed_r);
 
   EVENTS.forEach(name => {                          // instants, draggable pins
     const f = S.events[name];
@@ -417,20 +427,21 @@ class Store:
         n = int(row["frames"])
         keep = np.linspace(0, n - 1, min(n, 900)).astype(int)
         times = np.linspace(row["steps"][0]["t0"], row["steps"][-1]["t1"], n)
-        board = read_board(self.root, "4_left_gripper", episode)
-        if board is not None and len(board["t"]) >= 5:
-            speed = speed_of(board["pos"], board["t"], 0.25)
-            trace = lambda v: [[int(f), round(float(x), 1)] for f, x in
-                               zip(keep, np.interp(times[keep], board["t"], v))]
-            grip, speed = trace(board["grip"]), trace(speed)
-        else:
-            grip = speed = []
-        return dict(episode=episode, frames=n, marks=entry["marks"],
+        traces = {}
+        for side, name in (("l", "4_left_gripper"), ("r", "5_right_cutter")):
+            board = read_board(self.root, name, episode)
+            if board is None or len(board["t"]) < 5:
+                traces[f"grip_{side}"] = traces[f"speed_{side}"] = []
+                continue
+            at = lambda v: [[int(f), round(float(x), 1)] for f, x in
+                            zip(keep, np.interp(times[keep], board["t"], v))]
+            traces[f"grip_{side}"] = at(board["grip"])
+            traces[f"speed_{side}"] = at(speed_of(board["pos"], board["t"], 0.25))
+        return dict(episode=episode, frames=n, marks=entry["marks"], **traces,
                     events={k: entry.get("events", {}).get(k) for k in EVENTS},
                     reviewed=bool(entry.get("reviewed")),
                     excluded=bool(entry.get("excluded")),
                     derived=marks_of(row), derived_events=events_of(row),
-                    grip=grip, speed=speed,
                     ready=(self.proxy_dir / f"{episode}.mp4").exists())
 
 

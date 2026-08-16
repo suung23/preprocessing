@@ -18,14 +18,15 @@ each — rather than phases of their own.
         preparing          before the left jaw opens
         grasp_approach     jaw open, moving in       (grasp_open -> grasp_close)
         lift               specimen taken and held   (grasp_close onward)
-        cut_approach       cutter coming in          (gap widest -> cut)
+        cut_approach       cutter coming in          (3.5 s before cut)
         post_cut_retract   backing out after the cut
 
     events, one frame each, null when not in the clip
 
         grasp_open     first sample of the rise that opens the left jaw
         grasp_close    first sample of the fall that closes it on tissue
-        cut            the cutter's closest approach: in, and back out again
+        cut            the cutter's deepest advance, on its own insertion
+                       depth: it stops going in and comes back out
 
 An event is when the tool STARTS moving, not when it arrives. The v1 sticking
 close is only the anchor `grasp_close` walks back from, and is kept as
@@ -49,8 +50,11 @@ guessed:
     grip           jaw openness 0..100   (board 4 = left grasper, 5 = right cutter)
     rcm_position   tool tip in 3-D, mm
 
-`grasp_close` walks back from the first left-jaw close that STICKS (jaw was
-open, goes shut, stays shut 0.4 s) to where the jaw began to fall. Reading jaw
+`grasp_close` walks back to where the jaw began to fall from the close that
+HOLDS LONGEST (jaw was open, goes shut, stays shut at least 0.4 s), and
+`grasp_open` from the LAST opening before it. Taking the first of each — what
+v1 did — picks a brief squeeze over the real grasp: on 114142 the first close
+lasts 1.06 s and the grasp that carries the specimen lasts 6.39 s. Reading jaw
 state alone labelled 80 % of everything a cut, because most cutter channels sit
 parked at 0 — which is also why `cut` is no longer read from the cutter's jaw
 at all, but from the distance between the two tips.
@@ -66,16 +70,16 @@ both writing `260712_manual.json` under the same one-way rule.
 ## Coverage
 
     phase              seconds   share   episodes
-    lift                  1630   36.9 %       455
-    preparing              887   20.1 %       535
-    grasp_approach         779   17.6 %       458
-    post_cut_retract       714   16.2 %       187
-    cut_approach           406    9.2 %       187
+    cut_approach          1490   33.8 %       440
+    preparing             1156   26.2 %       541
+    lift                   985   22.3 %       405
+    grasp_approach         650   14.7 %       458
+    post_cut_retract       133    3.0 %       194
 
     event            episodes
     grasp_close           470
+    cut                   440
     grasp_open            382
-    cut                   187
 
 `grasp_open` is missing on 88 grasping episodes because the clip was already
 recording with the jaw open — the opening happened before the first frame.
@@ -94,11 +98,18 @@ holding after it by 5× in 3-D speed (median 15.2 vs 2.9 mm/s).
 CHECK BY EYE. `grasp_open` at the 55 % threshold, and therefore the
 `preparing` / `grasp_approach` boundary. It is one threshold on one channel.
 
-CHECK BY EYE. `cut` is a geometric turning point, not a cutting action: the
-cutter came within a closing gap and then backed off by at least 5 mm
-(`--cut-margin-mm`). It fires on 187 of the 470 grasping episodes. Whether
-tissue was actually divided at that instant is not something these channels
-record, so do not read the label as proof of a cut.
+MEASURED AGAINST HAND LABELS. Two episodes were reviewed frame by frame in the
+UI; the derived labels agree with them on 90.6 % of frames, and every remaining
+boundary is under a second out (`grasp_approach` 0.41 s early, `lift` 0.09 s
+late, `cut_approach` 0.47 s late). No setting in the tuning grid does better,
+so what is left is not a threshold to turn. Two episodes is a thin basis —
+review more and re-run `manual_labels.py score`.
+
+CHECK BY EYE. `cut` is a motion turning point, not a cutting action: the cutter
+advanced at least 12 mm (`--cut-advance-mm`) and then stopped going in. It
+fires on 440 of the 470 grasping episodes. Whether tissue was actually divided
+at that instant is not something these channels record, so do not read the
+label as proof of a cut.
 
 `lift` runs to the end of the episode, so raising, holding and any
 re-manipulation are one label. Use `lift_interval_t` to separate them.

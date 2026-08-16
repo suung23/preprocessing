@@ -35,8 +35,8 @@ v3 changes three things and nothing else:
              `grasp_open` and `grasp_close` are the first sample of the rise
              and of the fall; the v1 sticking close is only the anchor to walk
              back from, and is kept as `grasp_stuck_t`. `cut` is the cutter's
-             closest approach to the gripper -- in and back out again -- which
-             fires on 187 episodes where the old cutter-jaw test found 5.
+             deepest advance, read off its own insertion depth, which fires
+             on 440 episodes where the old cutter-jaw test found 5.
 
 `lift_interval_t` still records the stretch the hand is genuinely moving after
 the grasp, for anyone who wants the raising separated from the holding.
@@ -56,8 +56,6 @@ from pathlib import Path
 
 import h5py
 import numpy as np
-
-# The cut approach is read from the gap curve, not assumed; see cut_turn().
 
 # The FSM's own order. A label may only ever advance along it: the procedure
 # does not un-grasp back into an approach, so neither may the labels.
@@ -131,6 +129,7 @@ def read_board(root: Path, board: str, episode: str) -> dict | None:
             order = np.argsort(t)
             return dict(t=t[order],
                         grip=np.asarray(f["grip"][:], float)[order],
+                        dist=np.asarray(f["dist"][:], float)[order],
                         pos=np.asarray(f["rcm_position"][:], float)[order])
     except (OSError, KeyError, ValueError):
         return None
@@ -252,54 +251,77 @@ def grasp_open(board: dict, before: float | None, open_grip: float,
     crossings = np.flatnonzero((gg[:-1] < open_grip) & (gg[1:] >= open_grip))
     if not len(crossings):
         return None, (float(tt[0]) if gg[0] >= open_grip else None)
-    opened = gesture_start(tt, gg, float(tt[int(crossings[0]) + 1]), max_s, +1)
+    # The LAST opening before the grasp is the one that leads into it. On
+    # 114142 the jaw opens at frames 59 and 143 and the reviewer marked the
+    # second; taking the first put the event 129 frames early, the same mistake
+    # `grasp_close_event` makes if it takes the first close instead of the one
+    # that holds.
+    opened = gesture_start(tt, gg, float(tt[int(crossings[-1]) + 1]), max_s, +1)
     return opened, opened
 
 
-def cut_turn(left: dict, right: dict, after: float, margin_mm: float,
-             smooth_s: float) -> tuple[float, float] | None:
-    """(when the cutter starts coming in, when it turns and backs off).
+def grasp_close_event(board: dict, closed: float, open_: float,
+                      hold_s: float) -> float | None:
+    """The close that HOLDS, not the first one that merely sticks.
 
-    The cut is that turning point: the tools' closest approach, taken only when
-    the cutter really did come in and really did go back out again. Both tips
-    are `rcm_position` in the same frame -- tip to tip runs 7 mm at the first
-    percentile to 61 mm at the ninety-ninth, which is two instruments working
-    in one field.
-
-    The approach is read from the same curve rather than assumed to be a fixed
-    lead-in: it starts where the gap was last at its widest before closing. A
-    hard-coded 3 s swallowed `lift` whole in 109 episodes, because the turn
-    comes a median 2.4 s after the grasp.
-
-    The old event, the first cutter close that sticks, fired on 5 episodes and
-    one of those was the false positive the v1 README flags: the jaw shutting
-    clear of tissue on its way out of frame.
+    v1 took the first close that stayed shut 0.4 s, and on 114142 that is a
+    1.06 s squeeze at frame 74 while the grasp that carries the specimen is at
+    frame 358 and stays shut 6.39 s. The reviewer marked the second one. What
+    separates them is how long the jaw stays down, so that is what is tested:
+    of the closes that qualify, the one held longest wins.
     """
-    t = left["t"]
+    t, grip = board["t"], board["grip"]
+    if len(t) < 5 or float(np.std(grip)) < 2.0:
+        return None                      # flat channel carries no information
+    shut = grip <= closed
+    best, best_held = None, 0.0
+    for i in np.flatnonzero(shut[1:] & ~shut[:-1]) + 1:
+        if not np.any(grip[:i] >= open_):
+            continue                     # never opened first: not a grasp
+        reopen = np.flatnonzero(~shut[i:])
+        held = float((t[i + reopen[0]] if len(reopen) else t[-1]) - t[i])
+        if held >= hold_s and held > best_held:
+            best, best_held = float(t[i]), held
+    return best
+
+
+def cut_advance(right: dict, after: float, advance_mm: float,
+                smooth_s: float) -> float | None:
+    """The cutter's deepest advance: it stops going in and comes back out.
+
+    Read off the cutter's own insertion depth, which is the axis it advances
+    and retreats along. Checked against the two hand-reviewed episodes the peak
+    lands within 0.5 s and 0.02 s of where the reviewer put the cut.
+
+    The distance between the two tools' `rcm_position` was tried first and is
+    wrong: at both reviewed cut frames that gap sits among its WIDEST values
+    (rank 234/312 and 419/425), so the tools' closest approach is not what the
+    reviewer is marking.
+
+    No retreat is required. In one reviewed episode the peak is the last frame
+    of the clip -- the cutter never came back on camera and the cut was marked
+    anyway, because the deepest point is the event even when the recording
+    stops before the withdrawal.
+    """
+    t = right["t"]
     keep = np.flatnonzero(t >= after)
-    if len(keep) < 20 or len(right["t"]) < 20:
+    if len(keep) < 20:
         return None
-    other = np.stack([np.interp(t[keep], right["t"], right["pos"][:, j])
-                      for j in range(3)], axis=1)
     hz = 1.0 / max(float(np.median(np.diff(t))), 1e-6)
-    gap = box(np.linalg.norm(other - left["pos"][keep], axis=1)[:, None],
-              max(3, int(round(smooth_s * hz))))[:, 0]
-    turn = int(np.argmin(gap))
-    came = float(gap[:turn + 1].max() - gap[turn]) if turn else 0.0
-    went = float(gap[turn:].max() - gap[turn])
-    if came < margin_mm or went < margin_mm:
+    depth = box(right["dist"][keep][:, None], max(3, int(round(smooth_s * hz))))[:, 0]
+    peak = int(np.argmax(depth))
+    if not peak or float(depth[peak] - depth[:peak + 1].min()) < advance_mm:
         return None
-    start = int(np.argmax(gap[:turn + 1]))
-    return float(t[keep][start]), float(t[keep][turn])
+    return float(t[keep][peak])
 
 
 def label_episode(row: dict, left: dict | None, right: dict | None,
                   a: argparse.Namespace) -> tuple[np.ndarray, dict]:
     n = int(row["frames"])
     times = np.linspace(row["steps"][0]["t0"], row["steps"][-1]["t1"], n)
-    stuck = row.get("grasp_event_t")
-
     have_left = left is not None and len(left["t"]) >= 5
+    stuck = (grasp_close_event(left, a.closed_grip, a.open_grip, a.hold_s)
+             if have_left and a.grasp_pick == "longest" else row.get("grasp_event_t"))
     mvL = None
     if have_left:
         mvL, _ = moving(left["pos"], left["t"], a.move_hi, a.move_lo,
@@ -313,9 +335,9 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
         tg = gesture_start(left["t"], left["grip"], stuck, a.open_max_s, -1)
     t_open, open_from = (grasp_open(left, tg, a.open_grip, a.open_max_s)
                          if have_left else (None, None))
-    turn = (cut_turn(left, right, tg, a.cut_margin_mm, a.smooth_s)
-            if have_left and right is not None and tg is not None else None)
-    cut_from, tc = turn if turn is not None else (None, None)
+    tc = (cut_advance(right, tg, a.cut_advance_mm, a.smooth_s)
+          if right is not None and tg is not None else None)
+    cut_from = None if tc is None else max(tc - a.cut_approach_s, tg)
 
     labels = np.full(n, "preparing", object)
     pinned = np.zeros(n, bool)
@@ -361,7 +383,7 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
     return labels, marks
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--src", type=Path, required=True)
@@ -378,15 +400,34 @@ def main() -> int:
     p.add_argument("--max-close-s", type=float, default=1.2)
     p.add_argument("--stationary-s", type=float, default=0.5)
     p.add_argument("--min-displacement-mm", type=float, default=2.0)
+    p.add_argument("--closed-grip", type=float, default=25.0,
+                   help="grip %% at or below which a jaw counts as shut")
+    p.add_argument("--hold-s", type=float, default=0.4,
+                   help="a close must stay shut this long to count at all")
+    p.add_argument("--grasp-pick", choices=("longest", "first"), default="longest",
+                   help="which sticking close is the grasp (v1 took the first)")
     p.add_argument("--open-grip", type=float, default=55.0,
                    help="grip %% the jaw must rise through to count as opened")
     p.add_argument("--open-max-s", type=float, default=3.0,
                    help="longest run still read as one jaw gesture")
-    p.add_argument("--cut-margin-mm", type=float, default=5.0,
-                   help="the cutter must come in and go back out by this much")
+    p.add_argument("--cut-advance-mm", type=float, default=12.0,
+                   help="the cutter must advance this far to count as a cut")
+    p.add_argument("--cut-approach-s", type=float, default=3.5,
+                   help="lead-in before the cut; the reviewed pair sit at 3.3 and 4.0")
     p.add_argument("--free-flow", dest="one_way", action="store_false",
                    help="allow labels to run backwards along ORDER (default: not)")
-    a = p.parse_args()
+    return p
+
+
+def tuning_defaults() -> dict:
+    """Every knob and its default, read off the parser so the two cannot drift."""
+    return {action.dest: action.default for action in build_parser()._actions
+            if action.default is not None and action.dest not in
+            ("help", "root", "src", "out")}
+
+
+def main() -> int:
+    a = build_parser().parse_args()
 
     out, seconds, episodes, found = [], Counter(), Counter(), Counter()
     lifted = uncovered = 0
@@ -405,16 +446,18 @@ def main() -> int:
             "events": "instants, not phases: " + ", ".join(EVENTS),
             "grasp_open": "start of the rise that carries the left grip open",
             "grasp_open / grasp_close": "where the gripper starts moving",
+            "grasp_pick": a.grasp_pick,
             "grasp_approach": "grasp_open -> grasp_close",
             "lift": "grasp_close onward; lift_interval_t marks the moving part",
-            "cut": "closest approach of cutter to gripper, in and back out",
+            "cut": "the cutter's deepest advance, on its own insertion depth",
             "motion_signal": "MCU/4_left_gripper/rcm_position, 3-D speed",
             "one_way": ("labels never move backwards along " + " < ".join(ORDER)
                         if a.one_way else False),
             "smooth_s": a.smooth_s, "move_hi_mm_s": a.move_hi,
             "move_lo_mm_s": a.move_lo, "dwell_s": a.dwell_s,
             "open_grip": a.open_grip, "open_max_s": a.open_max_s,
-            "cut_margin_mm": a.cut_margin_mm,
+            "cut_advance_mm": a.cut_advance_mm,
+            "cut_approach_s": a.cut_approach_s,
             "stationary_s": a.stationary_s,
             "min_displacement_mm": a.min_displacement_mm,
         }

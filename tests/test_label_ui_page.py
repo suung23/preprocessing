@@ -47,7 +47,7 @@ const marks = () => [[0,'preparing'],[100,'grasp_approach'],[500,'lift'],
 const events = () => ({grasp_open: 100, grasp_close: 500, cut: null});
 const reset = () => { S = {frames:1000, marks:marks(), events:events(), derived:[],
                            derived_events:{}, reviewed:false, excluded:false,
-                           grip:[], speed:[]}; };
+                           grip_l:[], grip_r:[], speed_l:[], speed_r:[]}; };
 
 reset();
 video.duration = 10; video.currentTime = 6.0;      // frame 600, inside lift

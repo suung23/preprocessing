@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Hand-correct step labels, and let the corrections drive the thresholds.
 
-The derived labels rest on five numbers (--move-hi, --move-lo, --dwell-s,
---settle-s, --stationary-s). Rather than guess them, label a handful of
-episodes by hand and let `tune` search for the setting that reproduces them.
+The derived labels rest on a handful of thresholds. Rather than guess them,
+label a few episodes by hand and let `tune` search for the setting that
+reproduces them; `score` says where the two disagree, boundary by boundary.
 
 A manual file is a JSON array, one entry per episode, holding MARKS: the frame
 each phase starts at. Frames run to the next mark, the last runs to the end of
@@ -42,16 +42,16 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from label_steps_v3 import (                                             # noqa: E402
-    EVENTS, ORDER, RANK, label_episode, read_board, runs,
+    EVENTS, ORDER, RANK, label_episode, read_board, runs, tuning_defaults,
 )
 
-DEFAULTS = dict(smooth_s=0.25, move_hi=5.0, move_lo=3.0, dwell_s=0.15,
-                settle_s=0.2, min_close_s=0.25, max_close_s=1.2,
-                stationary_s=0.5, min_displacement_mm=2.0, one_way=True)
-KNOBS = ("move_hi", "move_lo", "dwell_s", "settle_s", "stationary_s")
+DEFAULTS = tuning_defaults()          # read off the labeller's own parser
+KNOBS = ("move_hi", "move_lo", "dwell_s", "open_grip", "open_max_s",
+         "cut_advance_mm", "cut_approach_s")
 GRID = dict(move_hi=[4.0, 5.0, 6.0, 8.0], move_lo=[2.0, 3.0, 4.0],
-            dwell_s=[0.10, 0.15, 0.30], settle_s=[0.15, 0.20, 0.30],
-            stationary_s=[0.35, 0.50, 0.75])
+            dwell_s=[0.10, 0.15, 0.30], open_grip=[45.0, 55.0, 65.0],
+            open_max_s=[1.5, 3.0, 5.0], cut_advance_mm=[8.0, 12.0, 20.0],
+            cut_approach_s=[2.5, 3.0, 3.5, 4.0])
 
 
 def load_rows(path: Path) -> dict:
@@ -144,8 +144,18 @@ def derive(row: dict, root: Path, params: dict) -> np.ndarray:
 
 def cmd_seed(a: argparse.Namespace) -> int:
     rows = load_rows(a.labels)
-    existing = ({e["episode"] for e in load_manual(a.out)}
-                if a.out.exists() and not a.fresh else set())
+    before = load_manual(a.out) if a.out.exists() else []
+    # Hand work outlives a re-seed. Re-seeding after a taxonomy change is
+    # routine; silently dropping the episodes someone already went through is
+    # not, so --fresh keeps them unless --force says otherwise.
+    keep = [e for e in before if e.get("reviewed") or e.get("excluded")]
+    if a.fresh and keep and not a.force:
+        print(f"keeping {len(keep)} reviewed/excluded episode(s) that --fresh would "
+              f"have dropped: {', '.join(e['episode'] for e in keep)}")
+        print("pass --force to discard them anyway")
+    elif a.fresh:
+        keep = []
+    existing = {e["episode"] for e in (keep if a.fresh else before)}
     picked = a.episode or []
     if not picked:
         keys = sorted(rows)
@@ -159,7 +169,7 @@ def cmd_seed(a: argparse.Namespace) -> int:
                               for i in range(min(n, len(xs)))]
         picked = with_cut + take(sorted(with_grasp, key=lambda k: rows[k]["frames"]),
                                  max(a.n - len(with_cut) - 2, 1)) + take(without, 2)
-    entries = ([] if a.fresh or not a.out.exists() else load_manual(a.out))
+    entries = list(keep) if a.fresh else list(before)
     for episode in picked:
         if episode in existing:
             continue
@@ -314,7 +324,10 @@ def main() -> int:
     s.add_argument("--root", type=Path)
     s.add_argument("--episode", action="append")
     s.add_argument("-n", type=int, default=12)
-    s.add_argument("--fresh", action="store_true")
+    s.add_argument("--fresh", action="store_true",
+                   help="rebuild the file, keeping reviewed/excluded episodes")
+    s.add_argument("--force", action="store_true",
+                   help="with --fresh, discard reviewed/excluded episodes too")
     s.add_argument("--render", type=Path, help="also render a review video per episode")
     s.set_defaults(fn=cmd_seed)
 
