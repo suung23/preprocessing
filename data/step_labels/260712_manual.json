@@ -5,12 +5,11 @@
     "excluded": false,
     "frames": 941,
     "note": "",
-    "events": {"jaw_open": 189, "grasp_close": 517, "cut_close": 921},
+    "events": {"grasp_open": 189, "grasp_close": 517, "cut": 921},
     "marks": [
     [    0, "preparing"],
     [  189, "grasp_approach"],
     [  517, "lift"],
-    [  666, "hold"],
     [  741, "cut_approach"],
     [  921, "post_cut_retract"]
     ]
@@ -21,12 +20,11 @@
     "excluded": false,
     "frames": 737,
     "note": "",
-    "events": {"jaw_open": 6, "grasp_close": 74, "cut_close": null},
+    "events": {"grasp_open": 6, "grasp_close": 74, "cut": null},
     "marks": [
     [    0, "preparing"],
     [    6, "grasp_approach"],
-    [   74, "lift"],
-    [  595, "hold"]
+    [   74, "lift"]
     ]
   },
   {
@@ -35,12 +33,11 @@
     "excluded": false,
     "frames": 302,
     "note": "",
-    "events": {"jaw_open": 1, "grasp_close": 197, "cut_close": null},
+    "events": {"grasp_open": 1, "grasp_close": 197, "cut": null},
     "marks": [
     [    0, "preparing"],
     [    1, "grasp_approach"],
-    [  197, "lift"],
-    [  301, "hold"]
+    [  197, "lift"]
     ]
   },
   {
@@ -49,12 +46,11 @@
     "excluded": false,
     "frames": 2086,
     "note": "",
-    "events": {"jaw_open": 4, "grasp_close": 115, "cut_close": 392},
+    "events": {"grasp_open": 4, "grasp_close": 115, "cut": 392},
     "marks": [
     [    0, "preparing"],
     [    4, "grasp_approach"],
     [  115, "lift"],
-    [  211, "hold"],
     [  212, "cut_approach"],
     [  392, "post_cut_retract"]
     ]
@@ -65,12 +61,11 @@
     "excluded": false,
     "frames": 399,
     "note": "",
-    "events": {"jaw_open": 4, "grasp_close": 75, "cut_close": 358},
+    "events": {"grasp_open": 4, "grasp_close": 75, "cut": 358},
     "marks": [
     [    0, "preparing"],
     [    4, "grasp_approach"],
     [   75, "lift"],
-    [  171, "hold"],
     [  178, "cut_approach"],
     [  358, "post_cut_retract"]
     ]
@@ -81,12 +76,11 @@
     "excluded": false,
     "frames": 301,
     "note": "",
-    "events": {"jaw_open": 3, "grasp_close": 100, "cut_close": null},
+    "events": {"grasp_open": 3, "grasp_close": 100, "cut": null},
     "marks": [
     [    0, "preparing"],
     [    3, "grasp_approach"],
-    [  100, "lift"],
-    [  247, "hold"]
+    [  100, "lift"]
     ]
   },
   {
@@ -95,12 +89,11 @@
     "excluded": false,
     "frames": 305,
     "note": "",
-    "events": {"jaw_open": 2, "grasp_close": 75, "cut_close": null},
+    "events": {"grasp_open": 2, "grasp_close": 75, "cut": null},
     "marks": [
     [    0, "preparing"],
     [    2, "grasp_approach"],
-    [   75, "lift"],
-    [  304, "hold"]
+    [   75, "lift"]
     ]
   },
   {
@@ -109,12 +102,11 @@
     "excluded": false,
     "frames": 372,
     "note": "",
-    "events": {"jaw_open": 4, "grasp_close": 130, "cut_close": null},
+    "events": {"grasp_open": 4, "grasp_close": 130, "cut": null},
     "marks": [
     [    0, "preparing"],
     [    4, "grasp_approach"],
-    [  130, "lift"],
-    [  369, "hold"]
+    [  130, "lift"]
     ]
   },
   {
@@ -123,12 +115,11 @@
     "excluded": false,
     "frames": 525,
     "note": "",
-    "events": {"jaw_open": 6, "grasp_close": 217, "cut_close": null},
+    "events": {"grasp_open": 6, "grasp_close": 217, "cut": null},
     "marks": [
     [    0, "preparing"],
     [    6, "grasp_approach"],
-    [  217, "lift"],
-    [  407, "hold"]
+    [  217, "lift"]
     ]
   },
   {
@@ -137,12 +128,11 @@
     "excluded": false,
     "frames": 4187,
     "note": "",
-    "events": {"jaw_open": 3, "grasp_close": 161, "cut_close": null},
+    "events": {"grasp_open": 3, "grasp_close": 161, "cut": null},
     "marks": [
     [    0, "preparing"],
     [    3, "grasp_approach"],
-    [  161, "lift"],
-    [ 4108, "hold"]
+    [  161, "lift"]
     ]
   },
   {
@@ -151,7 +141,7 @@
     "excluded": false,
     "frames": 842,
     "note": "",
-    "events": {"jaw_open": null, "grasp_close": null, "cut_close": null},
+    "events": {"grasp_open": null, "grasp_close": null, "cut": null},
     "marks": [
     [    0, "preparing"]
     ]
@@ -162,7 +152,7 @@
     "excluded": false,
     "frames": 302,
     "note": "",
-    "events": {"jaw_open": null, "grasp_close": null, "cut_close": null},
+    "events": {"grasp_open": null, "grasp_close": null, "cut": null},
     "marks": [
     [    0, "preparing"]
     ]

@@ -30,12 +30,12 @@ def _entry(marks, frames=100, reviewed=True, events=None, excluded=False):
 
 
 def test_marks_round_trip_through_runs():
-    marks = [[0, "preparing"], [10, "grasp_approach"], [40, "lift"], [55, "hold"]]
+    marks = [[0, "preparing"], [10, "grasp_approach"], [40, "lift"], [55, "cut_approach"]]
     labels = labels_of(marks, 100)
 
     assert labels[0] == "preparing" and labels[9] == "preparing"
     assert labels[10] == "grasp_approach" and labels[39] == "grasp_approach"
-    assert labels[99] == "hold"
+    assert labels[99] == "cut_approach"
 
     rle = runs(labels, np.linspace(0.0, 1.0, 100))
     assert marks_of(dict(steps=rle)) == marks
@@ -43,20 +43,20 @@ def test_marks_round_trip_through_runs():
 
 def test_validate_holds_events_to_the_same_one_way_rule():
     good = _entry([[0, "preparing"], [10, "lift"]],
-                  events=dict(jaw_open=5, grasp_close=10, cut_close=40))
+                  events=dict(grasp_open=5, grasp_close=10, cut=40))
     assert validate(good) == []
 
     backwards = _entry([[0, "preparing"], [10, "lift"]],
-                       events=dict(jaw_open=30, grasp_close=10, cut_close=None))
+                       events=dict(grasp_open=30, grasp_close=10, cut=None))
     assert any("comes after" in p for p in validate(backwards))
 
-    outside = _entry([[0, "preparing"]], events=dict(jaw_open=500, grasp_close=None,
-                                                     cut_close=None))
+    outside = _entry([[0, "preparing"]], events=dict(grasp_open=500, grasp_close=None,
+                                                     cut=None))
     assert any("outside" in p for p in validate(outside))
 
     # a gap in the middle is fine: not every episode reaches every event
-    sparse = _entry([[0, "preparing"]], events=dict(jaw_open=5, grasp_close=None,
-                                                    cut_close=40))
+    sparse = _entry([[0, "preparing"]], events=dict(grasp_open=5, grasp_close=None,
+                                                    cut=40))
     assert validate(sparse) == []
 
 
@@ -86,15 +86,15 @@ def test_validate_rejects_backwards_and_malformed_marks():
 
 def test_one_way_keeps_pins_and_ignores_an_isolated_spike():
     labels = np.array(["preparing"] * 20 + ["lift"] + ["preparing"] * 19 +
-                      ["hold"] * 10, object)
+                      ["lift"] * 10, object)
     pinned = np.zeros(50, bool)
     pinned[40:] = True
 
     out = one_way(labels, pinned)
 
-    assert list(out[40:]) == ["hold"] * 10          # pins survive
+    assert list(out[40:]) == ["lift"] * 10          # pins survive
     assert set(out[:40]) == {"preparing"}                       # the spike loses
-    ranks = [["preparing", "hold"].index(v) for v in out]
+    ranks = [["preparing", "lift"].index(v) for v in out]
     assert ranks == sorted(ranks)
 
 
@@ -118,7 +118,7 @@ def test_apply_merges_only_reviewed_episodes(tmp_path):
     labels = _labels_file(tmp_path, "20260712_000000", "20260712_000001")
     manual = tmp_path / "manual.json"
     dump_manual([_entry([[0, "preparing"], [10, "grasp_approach"]],
-                        events=dict(jaw_open=10, grasp_close=None, cut_close=None)),
+                        events=dict(grasp_open=10, grasp_close=None, cut=None)),
                  dict(_entry([[0, "lift"]]), episode="20260712_000001",
                       reviewed=False)], manual)
 
@@ -130,7 +130,7 @@ def test_apply_merges_only_reviewed_episodes(tmp_path):
     assert merged["20260712_000000"]["label_source"] == "manual"
     assert [s["step"] for s in merged["20260712_000000"]["steps"]] == \
         ["preparing", "grasp_approach"]
-    assert merged["20260712_000000"]["events"]["jaw_open"] == 10
+    assert merged["20260712_000000"]["events"]["grasp_open"] == 10
     assert merged["20260712_000001"]["label_source"] == "derived"
     assert [s["step"] for s in merged["20260712_000001"]["steps"]] == ["preparing"]
 

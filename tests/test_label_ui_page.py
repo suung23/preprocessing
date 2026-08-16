@@ -43,8 +43,8 @@ CHECKS = """
 let fails = 0;
 const ok = (c, name) => { console.log((c?'PASS ':'FAIL ')+name); if(!c) fails++; };
 const marks = () => [[0,'preparing'],[100,'grasp_approach'],[500,'lift'],
-                     [700,'hold']];
-const events = () => ({jaw_open: 100, grasp_close: 500, cut_close: null});
+                     [700,'cut_approach']];
+const events = () => ({grasp_open: 100, grasp_close: 500, cut: null});
 const reset = () => { S = {frames:1000, marks:marks(), events:events(), derived:[],
                            derived_events:{}, reviewed:false, excluded:false,
                            grip:[], speed:[]}; };
@@ -57,8 +57,8 @@ ok(phaseAt(600) === 'lift', 'phase lookup at the playhead');
 ok(nearest(600) === 2, 'nearest boundary is the lift start');
 ok(nearest(0) === 1, 'frame 0 is never the nearest boundary');
 
-setPhase(ORDER.indexOf('hold'));                   // legal: hold may start inside lift
-ok(S.marks.some(m => m[0] === 600 && m[1] === 'hold'), 'legal phase inserted');
+setPhase(ORDER.indexOf('cut_approach'));           // legal: may start inside lift
+ok(S.marks.some(m => m[0] === 600 && m[1] === 'cut_approach'), 'legal phase inserted');
 ok(S.reviewed === true, 'editing marks the episode reviewed');
 
 reset();
@@ -78,17 +78,17 @@ ok(clamp(3, 9999) === 999, 'the last boundary clamps to the final frame');
 
 // events are instants and run one way too
 reset();
-setEvent(EVENTS.indexOf('cut_close'), 800);
-ok(S.events.cut_close === 800, 'event set after the ones before it');
+setEvent(EVENTS.indexOf('cut'), 800);
+ok(S.events.cut === 800, 'event set after the ones before it');
 reset();
-setEvent(EVENTS.indexOf('jaw_open'), 900);         // would overtake grasp_close at 500
-ok(S.events.jaw_open === 100, 'event refused when it would overtake a later one');
+setEvent(EVENTS.indexOf('grasp_open'), 900);         // would overtake grasp_close at 500
+ok(S.events.grasp_open === 100, 'event refused when it would overtake a later one');
 reset();
-setEvent(EVENTS.indexOf('jaw_open'), null);
-ok(S.events.jaw_open === null, 'event can be cleared');
+setEvent(EVENTS.indexOf('grasp_open'), null);
+ok(S.events.grasp_open === null, 'event can be cleared');
 
 reset();
-ok(pinAt(105, 1000) === 'jaw_open', 'pin found near its frame');
+ok(pinAt(105, 1000) === 'grasp_open', 'pin found near its frame');
 ok(pinAt(300, 1000) === null, 'no pin claimed far from any event');
 
 reset();

@@ -18,12 +18,15 @@ rather than a nominal fps.
         --labels data/step_labels/260712_step_labels_v3.jsonl \
         --manual data/step_labels/260712_manual.json
 
-    drag a boundary on the bar, or:
-    left/right  step a frame (shift: 10)      1-9  set that phase at the playhead
+    drag a boundary or an event pin, or:
+    left/right  step a frame (shift: 10)      1-5  set that phase at the playhead
+    q / w / e   set grasp_open / grasp_close / cut here, again to clear
     space       play/pause                    x    delete the nearest boundary
     j / k       previous / next episode       r    toggle reviewed
+    d           exclude this episode          next-x  cycle the excluded ones
 
-Every edit saves itself. Nothing else to press.
+Every edit saves itself. Excluded episodes stay listed and stay editable, so a
+rejection can be looked at again; only `manual_labels.py apply` drops them.
 """
 
 from __future__ import annotations
@@ -48,9 +51,9 @@ from manual_labels import (                                            # noqa: E
 )
 
 COLORS = {"preparing": "#6b7280", "grasp_approach": "#3b82f6", "lift": "#f59e0b",
-          "hold": "#10b981", "cut_approach": "#06b6d4", "post_cut_retract": "#8b5cf6"}
-EVENT_COLORS = {"jaw_open": "#38bdf8", "grasp_close": "#fde047",
-                "cut_close": "#fb7185"}
+          "cut_approach": "#06b6d4", "post_cut_retract": "#8b5cf6"}
+EVENT_COLORS = {"grasp_open": "#38bdf8", "grasp_close": "#fde047",
+                "cut": "#fb7185"}
 EPISODE_RE = re.compile(r"^\d{8}_\d{6}$")
 
 PAGE = r"""<!doctype html>
@@ -70,6 +73,8 @@ b.chip{display:inline-block;width:9px;height:9px;border-radius:2px;margin:0 5px 
   <select id=episode></select>
   <span id=frame class=dim></span>
   <span style=flex:1></span>
+  <span id=counts class=dim></span>
+  <button id=nextExcluded>next ✗</button>
   <button id=exclude>exclude episode</button>
   <span id=status class=dim></span>
 </header>
@@ -79,8 +84,8 @@ b.chip{display:inline-block;width:9px;height:9px;border-radius:2px;margin:0 5px 
   <div id=legend class=dim style="margin-top:10px"></div>
   <div class=dim style="margin-top:8px">
     drag a boundary or an event pin &nbsp;·&nbsp; <kbd>←</kbd><kbd>→</kbd> frame
-    (<kbd>shift</kbd> ×10) &nbsp;·&nbsp; <kbd>1</kbd>–<kbd>6</kbd> set phase here
-    &nbsp;·&nbsp; <kbd>q</kbd><kbd>w</kbd><kbd>e</kbd> set jaw_open / grasp_close / cut_close here
+    (<kbd>shift</kbd> ×10) &nbsp;·&nbsp; <kbd>1</kbd>–<kbd>5</kbd> set phase here
+    &nbsp;·&nbsp; <kbd>q</kbd><kbd>w</kbd><kbd>e</kbd> set grasp_open / grasp_close / cut here
     &nbsp;·&nbsp; <kbd>x</kbd> delete nearest &nbsp;·&nbsp; <kbd>space</kbd> play
     &nbsp;·&nbsp; <kbd>j</kbd><kbd>k</kbd> episode &nbsp;·&nbsp; <kbd>r</kbd> reviewed
     &nbsp;·&nbsp; <kbd>d</kbd> exclude
@@ -104,6 +109,22 @@ const seek = f => { if (!video.duration) return;
 const tag = e => e.excluded ? '✗' : e.reviewed ? '✓' : '·';
 const optionText = e => `${tag(e)} ${e.episode} (${e.frames}f)`;
 
+// Excluded episodes stay in the list and stay editable -- rejecting one is a
+// judgement to be looked at again, not a delete. Only `apply` drops them.
+function renderCounts(){
+  const done = list.filter(e => e.reviewed && !e.excluded).length;
+  const out = list.filter(e => e.excluded).length;
+  $('#counts').textContent = `${done} ✓   ${out} ✗`;
+  $('#nextExcluded').style.display = out ? '' : 'none';
+}
+
+function gotoExcluded(){
+  const out = list.filter(e => e.excluded);
+  if (!out.length) return;
+  const here = out.findIndex(e => e.episode === ep);
+  load(out[(here + 1) % out.length].episode);
+}
+
 async function boot(){
   list = await (await fetch('/api/episodes')).json();
   $('#episode').innerHTML = list.map(e =>
@@ -112,6 +133,7 @@ async function boot(){
     `<b class=chip style="background:${COLORS[p]}"></b>${i+1} ${p}`).join('')
     + EVENTS.map((n, i) =>
     `<b class=chip style="background:${EVENT_COLORS[n]}"></b>${EVENT_KEYS[i]} ${n}`).join('');
+  renderCounts();
   await load(ep || list[0].episode);
   const tick = () => { if (S) draw(); requestAnimationFrame(tick); };
   tick();
@@ -153,6 +175,7 @@ function save(){
     if (row){ row.reviewed = S.reviewed; row.excluded = S.excluded;
       const o = [...$('#episode').options].find(o => o.value === ep);
       if (o) o.textContent = optionText(row); }
+    renderCounts();
   }, 250);
 }
 
@@ -283,6 +306,7 @@ addEventListener('mousemove', e => {
 });
 addEventListener('mouseup', () => { drag = null; });
 $('#exclude').onclick = toggleExcluded;
+$('#nextExcluded').onclick = gotoExcluded;
 
 $('#episode').onchange = e => load(e.target.value);
 

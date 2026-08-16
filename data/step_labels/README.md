@@ -16,17 +16,19 @@ each — rather than phases of their own.
     phases, in the only order they may occur
 
         preparing          before the left jaw opens
-        grasp_approach     jaw open, moving in       (jaw_open -> grasp_close)
-        lift               specimen taken, raising   (grasp_close -> stationary)
-        hold               holding it still
-        cut_approach       cutter coming in          (3 s before cut_close)
+        grasp_approach     jaw open, moving in       (grasp_open -> grasp_close)
+        lift               specimen taken and held   (grasp_close onward)
+        cut_approach       cutter coming in          (3 s before cut)
         post_cut_retract   backing out after the cut
 
     events, one frame each, null when not in the clip
 
-        jaw_open       start of the rise that carries the left grip open
+        grasp_open     start of the rise that carries the left grip open
         grasp_close    first left-jaw close that STICKS
-        cut_close      first right-jaw close that STICKS
+        cut            first right-jaw close that STICKS
+
+The specimen stays held once raised, so holding is not a phase of its own;
+`lift_interval_t` records the stretch that is genuinely still moving.
 
 Labels only ever advance along that order. Per-frame readings are reconciled to
 it by isotonic regression on the phase rank, with the event-anchored frames
@@ -43,7 +45,7 @@ guessed:
     grip           jaw openness 0..100   (board 4 = left grasper, 5 = right cutter)
     rcm_position   tool tip in 3-D, mm
 
-`grasp_close` / `cut_close` are the first close that STICKS (jaw was open, goes
+`grasp_close` / `cut` are the first close that STICKS (jaw was open, goes
 shut, stays shut 0.4 s). Reading jaw state alone labelled 80 % of everything a
 cut, because most cutter channels sit parked at 0.
 
@@ -58,19 +60,18 @@ both writing `260712_manual.json` under the same one-way rule.
 ## Coverage
 
     phase              seconds   share   episodes
-    lift                  1868   42.3 %       470
+    lift                  2470   56.0 %       470
     grasp_approach        1024   23.2 %       470
     preparing              883   20.0 %       535
-    hold                   602   13.6 %       470
     post_cut_retract        29    0.7 %         3
     cut_approach             9    0.2 %         3
 
     event            episodes
     grasp_close           470
-    jaw_open              390
-    cut_close               3
+    grasp_open            390
+    cut                     3
 
-`jaw_open` is missing on 80 grasping episodes because the clip was already
+`grasp_open` is missing on 80 grasping episodes because the clip was already
 recording with the jaw open — the opening happened before the first frame.
 Those episodes still get `grasp_approach` from frame 0; inventing an event
 frame that was never filmed would be worse than reporting none.
@@ -81,19 +82,19 @@ records the count per episode.
 ## Reliability — read before training on this
 
 RELIABLE. `grasp_close` and the phases hanging off it. The event separates by
-~30 points of grip, and `lift` / `hold` separate by 5× in 3-D speed (median
-15.2 vs 2.9 mm/s).
+~30 points of grip, and the raising inside `lift_interval_t` separates from the
+holding after it by 5× in 3-D speed (median 15.2 vs 2.9 mm/s).
 
-CHECK BY EYE. `jaw_open` at the 55 % threshold, and therefore the
+CHECK BY EYE. `grasp_open` at the 55 % threshold, and therefore the
 `preparing` / `grasp_approach` boundary. It is one threshold on one channel.
 
-SPARSE. `cut_approach`, `cut_close`, `post_cut_retract` fire on 3 episodes.
+SPARSE. `cut_approach`, `cut`, `post_cut_retract` fire on 3 episodes.
 Cutting is genuinely rare in this session, so cut perception cannot be trained
 from it. Two more episodes had a cut event that closed *before* the grasp;
 those are dropped and flagged in `cut_event_dropped`.
 
-16 % of `hold` seconds have the left hand moving above 5 mm/s: after the first
-sustained stop everything is `hold`, so re-manipulation is folded in.
+`lift` runs to the end of the episode, so raising, holding and any
+re-manipulation are one label. Use `lift_interval_t` to separate them.
 
 ## What changed
 
@@ -108,21 +109,21 @@ episodes had their whole pre-grasp region collapsed into one label. 96 % of
 v2's `idle` seconds have the left hand actually moving.
 
 v2 also began `lift` at a hard-coded grasp + 1.2 s, after the acceleration it
-was supposed to be labelling, and ended it on a 2 mm/s test that is the noise
-floor — so `lift` never ended, taking 41 % of all labelled time while `hold`
-fell to 1.6 %.
+was supposed to be labelling, and split it from a `hold` phase on a 2 mm/s
+test — the noise floor of the smoothed signal, so the split was meaningless:
+`lift` took 41 % of all labelled time and `hold` fell to 1.6 %. v3 records the
+grasp as an instant, starts `lift` there, and drops the split.
 
 ## Format
 
     {"session": "260712", "episode": "20260712_112403",
      "frames": 941, "fps": 60.06,
      "grasp_event_t": 1783823051.85, "cut_event_t": 1783823058.59,
-     "events":   {"jaw_open": 189, "grasp_close": 517, "cut_close": 921},
-     "event_t":  {"jaw_open": 1783823046.4, ...},
+     "events":   {"grasp_open": 189, "grasp_close": 517, "cut": 921},
+     "event_t":  {"grasp_open": 1783823046.4, ...},
      "steps": [{"f0": 0,   "f1": 189, "t0": ..., "t1": ..., "step": "preparing"},
                {"f0": 189, "f1": 517, "step": "grasp_approach"},
-               {"f0": 517, "f1": 666, "step": "lift"},
-               {"f0": 666, "f1": 741, "step": "hold"},
+               {"f0": 517, "f1": 741, "step": "lift"},
                {"f0": 741, "f1": 921, "step": "cut_approach"},
                {"f0": 921, "f1": 940, "step": "post_cut_retract"}],
      "lift_interval_t": [...], "uncovered_frames": 8,

@@ -14,9 +14,10 @@ whole pre-grasp region collapsed into a single label. That is where the false
 moving.
 
 Phases are stretches of time; opening or closing a jaw is an instant, so those
-are recorded as EVENT frames (`jaw_open`, `grasp_close`, `cut_close`) rather
-than given a phase of their own. `grasp_approach` therefore runs from the jaw
-opening to the jaw closing, and `lift` starts at the closing instant.
+are recorded as EVENT frames (`grasp_open`, `grasp_close`, `cut`) rather than
+given a phase of their own. `grasp_approach` therefore runs from the jaw opening
+to the jaw closing, and `lift` starts at the closing instant and runs on -- the
+specimen stays held once raised, so holding is not a phase of its own.
 
 v3 changes three things and nothing else:
 
@@ -25,21 +26,17 @@ v3 changes three things and nothing else:
              --move-lo) with a --dwell-s debounce, so the decision no longer
              flickers and no label smoothing is needed.
 
-    lift     starts when the JAW HAS FINISHED CLOSING (grip stops falling),
-             not at a hard-coded tg + 1.2 s. Measured over 433 episodes the jaw
-             settles at tg + 0.35 s, while the lift's own speed peak is at
-             tg + 1.0 s -- v2 began the label after the acceleration it was
-             supposed to be labelling.
+    lift     starts at the closing INSTANT, not at a hard-coded tg + 1.2 s.
+             Measured over 433 episodes the jaw settles at tg + 0.35 s while
+             the lift's own speed peak is at tg + 1.0 s, so v2 began the label
+             after the acceleration it was supposed to be labelling.
 
-    hold     lift ends at the first sustained stationary stretch, and the rest
-             of the held period is `hold`. v2 tested motion at 2 mm/s, which is
-             the noise floor of the smoothed signal (per-episode 5th-pct median
-             1.99 mm/s), so the lift never ended: it took 41 % of all labelled
-             time and hold fell to 1.6 %.
+    events   the jaw instants are recorded rather than padded into phases.
+             `grasp_close` and `cut` are read straight from the v1 rows, so
+             they stay exactly where they were; `grasp_open` is new.
 
-The two EVENTS are untouched: `grasp_event_t` and `cut_event_t` are read
-straight from the v1 rows, so `grasp_close` still starts where it did and the
-cut phases keep their position.
+`lift_interval_t` still records the stretch the hand is genuinely moving after
+the grasp, for anyone who wants the raising separated from the holding.
 
     python3 scripts/label_steps_v3.py \
         --root /data4/.../surgilogger_collected_data_260712_appendectomy_exvivo \
@@ -65,15 +62,15 @@ CUT_APPROACH_S = 3.0          # lead-in before the cutter closes, unchanged
 # Opening and closing a jaw is an instant, not a stretch of time, so those are
 # not phases -- they are the EVENTS below, recorded as a single frame each.
 # Every phase here is something the tools spend time doing.
-ORDER = ("preparing", "grasp_approach", "lift", "hold", "cut_approach",
-         "post_cut_retract")
+ORDER = ("preparing", "grasp_approach", "lift", "cut_approach", "post_cut_retract")
 RANK = {step: i for i, step in enumerate(ORDER)}
 
-EVENTS = ("jaw_open", "grasp_close", "cut_close")
+EVENTS = ("grasp_open", "grasp_close", "cut")
 
-# v3 up to 2026-08-16 named these differently and made two of them phases.
-RENAMED = {"idle": "preparing", "withdraw": "post_cut_retract",
-           "reposition": "preparing", "grasp_close": None, "cut_close": None}
+# v1/v2 named these differently and made four of them phases.
+RENAMED = {"idle": "preparing", "reposition": "preparing",
+           "withdraw": "post_cut_retract", "hold": "lift",
+           "grasp_close": None, "cut_close": None}
 
 
 def box(x: np.ndarray, samples: int) -> np.ndarray:
@@ -220,7 +217,7 @@ def runs(labels: np.ndarray, times: np.ndarray) -> list[dict]:
             for a, b in zip(edges[:-1], edges[1:])]
 
 
-def jaw_open(board: dict, before: float | None, open_grip: float,
+def grasp_open(board: dict, before: float | None, open_grip: float,
              max_s: float) -> tuple[float | None, float | None]:
     """(instant the left jaw opens, time from which it is open).
 
@@ -262,7 +259,7 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
     if left is not None and len(left["t"]) >= 5:
         mvL, _ = moving(left["pos"], left["t"], a.move_hi, a.move_lo,
                         a.smooth_s, a.dwell_s)
-    t_open, open_from = (jaw_open(left, tg, a.open_grip, a.open_max_s)
+    t_open, open_from = (grasp_open(left, tg, a.open_grip, a.open_max_s)
                          if left is not None and len(left["t"]) >= 5 else (None, None))
 
     labels = np.full(n, "preparing", object)
@@ -275,10 +272,10 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
         limit = min(tc - CUT_APPROACH_S if tc is not None else times[-1], times[-1])
         stop = (lift_end(left, mvL, tg, limit, a.stationary_s, a.min_displacement_mm)
                 if mvL is not None else None)
-        labels[times >= tg] = "hold"
-        if stop is not None and stop > tg:
-            labels[(times >= tg) & (times < stop)] = "lift"
+        labels[times >= tg] = "lift"
         pinned |= times >= tg
+        # The specimen stays held once it is raised, so holding is not a phase of
+        # its own; the stretch that is actually still moving is kept as metadata.
         marks["lift_interval_t"] = (None if stop is None or stop <= tg
                                     else [float(tg), float(stop)])
         marks["close_end_t"] = (float(close_end(left, tg, a.min_close_s,
@@ -298,9 +295,9 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
             labels = monotone
 
     to_frame = lambda t: None if t is None else int(np.searchsorted(times, t))
-    marks["events"] = dict(jaw_open=to_frame(t_open), grasp_close=to_frame(tg),
-                           cut_close=to_frame(tc))
-    marks["event_t"] = dict(jaw_open=t_open, grasp_close=tg, cut_close=tc)
+    marks["events"] = dict(grasp_open=to_frame(t_open), grasp_close=to_frame(tg),
+                           cut=to_frame(tc))
+    marks["event_t"] = dict(grasp_open=t_open, grasp_close=tg, cut=tc)
     marks["cut_event_dropped"] = "closes before the grasp" if dropped_cut else None
 
     covered = left is not None and len(left["t"]) >= 5
@@ -349,10 +346,10 @@ def main() -> int:
         row["grounding"] = {
             "phases": " < ".join(ORDER),
             "events": "instants, not phases: " + ", ".join(EVENTS),
-            "jaw_open": "start of the rise that carries the left grip open",
-            "grasp_close / cut_close": "first close that sticks, from v1",
-            "grasp_approach": "jaw_open -> grasp_close",
-            "lift": "grasp_close -> first sustained stationary stretch; hold after",
+            "grasp_open": "start of the rise that carries the left grip open",
+            "grasp_close / cut": "first close that sticks, from v1",
+            "grasp_approach": "grasp_open -> grasp_close",
+            "lift": "grasp_close onward; lift_interval_t marks the moving part",
             "motion_signal": "MCU/4_left_gripper/rcm_position, 3-D speed",
             "one_way": ("labels never move backwards along " + " < ".join(ORDER)
                         if a.one_way else False),
