@@ -46,6 +46,35 @@ controller-native deltas, retimed to the rig's own envelope
 
 Stages 2–4 read parquet directly. Only stage 1 needs LeRobot installed.
 
+### VLA step-label compatibility pipeline
+
+`scripts/label_vla_steps.py` preserves the rule-based preprocessing used by the
+VLA repository for the 260712 ex-vivo rabbit session. It is intentionally kept
+separate from the monotone language-phase pipeline above: it emits frame-level
+9-step labels from the raw 60 fps Blackmagic timeline, not a rewritten LeRobot
+dataset.
+
+Inputs per episode are the Blackmagic endoscope `.mp4` plus its `.h5` time
+anchor, and the MCU board-4 (left gripper) and board-5 (right cutter) `.h5`
+files. The script constructs video time as `start_unix + frame / fps`, linearly
+interpolates `grip` and insertion `dist` to that timeline, detects the first
+open-to-closed jaw transition that remains closed for 0.4 s, assigns the nine
+steps (`idle`, `reposition`, `grasp_approach`, `grasp_close`, `lift`, `hold`,
+`cut_approach`, `cut_close`, `withdraw`), absorbs runs shorter than 0.25 s, and
+writes run-length-encoded JSONL.
+
+```bash
+python scripts/label_vla_steps.py \
+  --root /home/medisc/Datasets \
+  --session 260712 \
+  --out ./steps
+```
+
+The output is `<out>/260712_steps.jsonl`, with `f0`, `f1`, `t0`, `t1`, and
+`step` per contiguous run. `--coarse` maps the fine steps to the VLA A–E
+taxonomy. This script does not apply the separately measured Blackmagic
+latency correction; use it when reproducing the original VLA labels exactly.
+
 ### 1. `to_lerobot` — sessions to a dataset
 
 Reads the recorded HDF5 sessions and writes a LeRobot dataset at 30 fps.
