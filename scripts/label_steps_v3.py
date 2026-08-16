@@ -31,9 +31,12 @@ v3 changes three things and nothing else:
              the lift's own speed peak is at tg + 1.0 s, so v2 began the label
              after the acceleration it was supposed to be labelling.
 
-    events   the jaw instants are recorded rather than padded into phases.
-             `grasp_close` and `cut` are read straight from the v1 rows, so
-             they stay exactly where they were; `grasp_open` is new.
+    events   an instant is when the tool STARTS moving, not when it arrives.
+             `grasp_open` and `grasp_close` are the first sample of the rise
+             and of the fall; the v1 sticking close is only the anchor to walk
+             back from, and is kept as `grasp_stuck_t`. `cut` is the cutter's
+             closest approach to the gripper -- in and back out again -- which
+             fires on 187 episodes where the old cutter-jaw test found 5.
 
 `lift_interval_t` still records the stretch the hand is genuinely moving after
 the grasp, for anyone who wants the raising separated from the holding.
@@ -54,7 +57,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-CUT_APPROACH_S = 3.0          # lead-in before the cutter closes, unchanged
+# The cut approach is read from the gap curve, not assumed; see cut_turn().
 
 # The FSM's own order. A label may only ever advance along it: the procedure
 # does not un-grasp back into an approach, so neither may the labels.
@@ -217,9 +220,24 @@ def runs(labels: np.ndarray, times: np.ndarray) -> list[dict]:
             for a, b in zip(edges[:-1], edges[1:])]
 
 
+def gesture_start(t: np.ndarray, grip: np.ndarray, when: float, max_s: float,
+                  sign: int) -> float:
+    """Walk back to where the jaw STARTED moving towards `when`.
+
+    An event is the moment the decision is taken, which is when the gripper
+    begins to move -- not when it finishes. `sign` is +1 for the rise that
+    opens it and -1 for the fall that closes it; a 1 % wobble is not read as
+    the gesture ending.
+    """
+    i = min(int(np.searchsorted(t, when)), len(t) - 1)
+    while i > 0 and sign * (grip[i] - grip[i - 1]) >= -1.0 and when - t[i - 1] <= max_s:
+        i -= 1
+    return float(t[i])
+
+
 def grasp_open(board: dict, before: float | None, open_grip: float,
-             max_s: float) -> tuple[float | None, float | None]:
-    """(instant the left jaw opens, time from which it is open).
+               max_s: float) -> tuple[float | None, float | None]:
+    """(instant the left jaw starts opening, time from which it is open).
 
     The two differ on the 80 grasping episodes that were already recording with
     the jaw open: the opening happened before the clip, so there is no event to
@@ -234,33 +252,70 @@ def grasp_open(board: dict, before: float | None, open_grip: float,
     crossings = np.flatnonzero((gg[:-1] < open_grip) & (gg[1:] >= open_grip))
     if not len(crossings):
         return None, (float(tt[0]) if gg[0] >= open_grip else None)
-    i = int(crossings[0]) + 1
-    while i > 0 and gg[i - 1] <= gg[i] + 1.0 and tt[i] - tt[i - 1] < max_s:
-        i -= 1
-    opened = float(max(tt[i], tt[int(crossings[0])] - max_s))
+    opened = gesture_start(tt, gg, float(tt[int(crossings[0]) + 1]), max_s, +1)
     return opened, opened
+
+
+def cut_turn(left: dict, right: dict, after: float, margin_mm: float,
+             smooth_s: float) -> tuple[float, float] | None:
+    """(when the cutter starts coming in, when it turns and backs off).
+
+    The cut is that turning point: the tools' closest approach, taken only when
+    the cutter really did come in and really did go back out again. Both tips
+    are `rcm_position` in the same frame -- tip to tip runs 7 mm at the first
+    percentile to 61 mm at the ninety-ninth, which is two instruments working
+    in one field.
+
+    The approach is read from the same curve rather than assumed to be a fixed
+    lead-in: it starts where the gap was last at its widest before closing. A
+    hard-coded 3 s swallowed `lift` whole in 109 episodes, because the turn
+    comes a median 2.4 s after the grasp.
+
+    The old event, the first cutter close that sticks, fired on 5 episodes and
+    one of those was the false positive the v1 README flags: the jaw shutting
+    clear of tissue on its way out of frame.
+    """
+    t = left["t"]
+    keep = np.flatnonzero(t >= after)
+    if len(keep) < 20 or len(right["t"]) < 20:
+        return None
+    other = np.stack([np.interp(t[keep], right["t"], right["pos"][:, j])
+                      for j in range(3)], axis=1)
+    hz = 1.0 / max(float(np.median(np.diff(t))), 1e-6)
+    gap = box(np.linalg.norm(other - left["pos"][keep], axis=1)[:, None],
+              max(3, int(round(smooth_s * hz))))[:, 0]
+    turn = int(np.argmin(gap))
+    came = float(gap[:turn + 1].max() - gap[turn]) if turn else 0.0
+    went = float(gap[turn:].max() - gap[turn])
+    if came < margin_mm or went < margin_mm:
+        return None
+    start = int(np.argmax(gap[:turn + 1]))
+    return float(t[keep][start]), float(t[keep][turn])
 
 
 def label_episode(row: dict, left: dict | None, right: dict | None,
                   a: argparse.Namespace) -> tuple[np.ndarray, dict]:
     n = int(row["frames"])
     times = np.linspace(row["steps"][0]["t0"], row["steps"][-1]["t1"], n)
-    tg, tc = row.get("grasp_event_t"), row.get("cut_event_t")
+    stuck = row.get("grasp_event_t")
 
-    # A cutter that closes before the grasper has taken the specimen is not a
-    # cut; it is the false positive the v1 README already flags on 114142. The
-    # labels only flow one way, so an event that arrives out of order is
-    # dropped rather than allowed to overwrite the phases before it.
-    dropped_cut = tc is not None and tg is not None and tc <= tg
-    if dropped_cut:
-        tc = None
-
+    have_left = left is not None and len(left["t"]) >= 5
     mvL = None
-    if left is not None and len(left["t"]) >= 5:
+    if have_left:
         mvL, _ = moving(left["pos"], left["t"], a.move_hi, a.move_lo,
                         a.smooth_s, a.dwell_s)
+
+    # Both jaw events are the moment the gripper STARTS moving. The sticking
+    # close is only the anchor to walk back from; on its own it reports the
+    # jaw already shut, which is the end of the gesture, not the decision.
+    tg = stuck
+    if stuck is not None and have_left:
+        tg = gesture_start(left["t"], left["grip"], stuck, a.open_max_s, -1)
     t_open, open_from = (grasp_open(left, tg, a.open_grip, a.open_max_s)
-                         if left is not None and len(left["t"]) >= 5 else (None, None))
+                         if have_left else (None, None))
+    turn = (cut_turn(left, right, tg, a.cut_margin_mm, a.smooth_s)
+            if have_left and right is not None and tg is not None else None)
+    cut_from, tc = turn if turn is not None else (None, None)
 
     labels = np.full(n, "preparing", object)
     pinned = np.zeros(n, bool)
@@ -269,7 +324,7 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
     if tg is not None:
         if open_from is not None and open_from < tg:
             labels[(times >= open_from) & (times < tg)] = "grasp_approach"
-        limit = min(tc - CUT_APPROACH_S if tc is not None else times[-1], times[-1])
+        limit = min(cut_from if cut_from is not None else times[-1], times[-1])
         stop = (lift_end(left, mvL, tg, limit, a.stationary_s, a.min_displacement_mm)
                 if mvL is not None else None)
         labels[times >= tg] = "lift"
@@ -282,10 +337,10 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
                                                 a.max_close_s, a.settle_s))
                                 if left is not None else None)
         if tc is not None:
-            labels[(times >= max(tc - CUT_APPROACH_S, tg)) & (times < tc)] = "cut_approach"
+            labels[(times >= max(cut_from, tg)) & (times < tc)] = "cut_approach"
     if tc is not None:
         labels[times >= tc] = "post_cut_retract"
-        pinned |= times >= tc - CUT_APPROACH_S
+        pinned |= times >= max(cut_from, tg if tg is not None else cut_from)
 
     if a.one_way:
         monotone = one_way(labels, pinned)
@@ -298,7 +353,7 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
     marks["events"] = dict(grasp_open=to_frame(t_open), grasp_close=to_frame(tg),
                            cut=to_frame(tc))
     marks["event_t"] = dict(grasp_open=t_open, grasp_close=tg, cut=tc)
-    marks["cut_event_dropped"] = "closes before the grasp" if dropped_cut else None
+    marks["grasp_stuck_t"] = stuck          # where the jaw finished closing
 
     covered = left is not None and len(left["t"]) >= 5
     marks["uncovered_frames"] = int(np.count_nonzero(
@@ -326,7 +381,9 @@ def main() -> int:
     p.add_argument("--open-grip", type=float, default=55.0,
                    help="grip %% the jaw must rise through to count as opened")
     p.add_argument("--open-max-s", type=float, default=3.0,
-                   help="longest rise still read as one opening gesture")
+                   help="longest run still read as one jaw gesture")
+    p.add_argument("--cut-margin-mm", type=float, default=5.0,
+                   help="the cutter must come in and go back out by this much")
     p.add_argument("--free-flow", dest="one_way", action="store_false",
                    help="allow labels to run backwards along ORDER (default: not)")
     a = p.parse_args()
@@ -347,15 +404,17 @@ def main() -> int:
             "phases": " < ".join(ORDER),
             "events": "instants, not phases: " + ", ".join(EVENTS),
             "grasp_open": "start of the rise that carries the left grip open",
-            "grasp_close / cut": "first close that sticks, from v1",
+            "grasp_open / grasp_close": "where the gripper starts moving",
             "grasp_approach": "grasp_open -> grasp_close",
             "lift": "grasp_close onward; lift_interval_t marks the moving part",
+            "cut": "closest approach of cutter to gripper, in and back out",
             "motion_signal": "MCU/4_left_gripper/rcm_position, 3-D speed",
             "one_way": ("labels never move backwards along " + " < ".join(ORDER)
                         if a.one_way else False),
             "smooth_s": a.smooth_s, "move_hi_mm_s": a.move_hi,
             "move_lo_mm_s": a.move_lo, "dwell_s": a.dwell_s,
             "open_grip": a.open_grip, "open_max_s": a.open_max_s,
+            "cut_margin_mm": a.cut_margin_mm,
             "stationary_s": a.stationary_s,
             "min_displacement_mm": a.min_displacement_mm,
         }

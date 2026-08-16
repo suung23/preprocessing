@@ -5,13 +5,11 @@
     "excluded": false,
     "frames": 941,
     "note": "",
-    "events": {"grasp_open": 189, "grasp_close": 517, "cut": 921},
+    "events": {"grasp_open": 189, "grasp_close": 457, "cut": null},
     "marks": [
     [    0, "preparing"],
     [  189, "grasp_approach"],
-    [  517, "lift"],
-    [  741, "cut_approach"],
-    [  921, "post_cut_retract"]
+    [  457, "lift"]
     ]
   },
   {
@@ -20,11 +18,13 @@
     "excluded": false,
     "frames": 737,
     "note": "",
-    "events": {"grasp_open": 6, "grasp_close": 74, "cut": null},
+    "events": {"grasp_open": 6, "grasp_close": 65, "cut": 214},
     "marks": [
     [    0, "preparing"],
     [    6, "grasp_approach"],
-    [   74, "lift"]
+    [   65, "lift"],
+    [  135, "cut_approach"],
+    [  214, "post_cut_retract"]
     ]
   },
   {
@@ -33,11 +33,12 @@
     "excluded": false,
     "frames": 302,
     "note": "",
-    "events": {"grasp_open": 1, "grasp_close": 197, "cut": null},
+    "events": {"grasp_open": 1, "grasp_close": 185, "cut": 240},
     "marks": [
     [    0, "preparing"],
     [    1, "grasp_approach"],
-    [  197, "lift"]
+    [  185, "cut_approach"],
+    [  240, "post_cut_retract"]
     ]
   },
   {
@@ -46,13 +47,13 @@
     "excluded": false,
     "frames": 2086,
     "note": "",
-    "events": {"grasp_open": 4, "grasp_close": 115, "cut": 392},
+    "events": {"grasp_open": 4, "grasp_close": 95, "cut": 180},
     "marks": [
     [    0, "preparing"],
     [    4, "grasp_approach"],
-    [  115, "lift"],
-    [  212, "cut_approach"],
-    [  392, "post_cut_retract"]
+    [   95, "lift"],
+    [  119, "cut_approach"],
+    [  180, "post_cut_retract"]
     ]
   },
   {
@@ -61,13 +62,11 @@
     "excluded": false,
     "frames": 399,
     "note": "",
-    "events": {"grasp_open": 4, "grasp_close": 75, "cut": 358},
+    "events": {"grasp_open": 4, "grasp_close": 61, "cut": null},
     "marks": [
     [    0, "preparing"],
     [    4, "grasp_approach"],
-    [   75, "lift"],
-    [  178, "cut_approach"],
-    [  358, "post_cut_retract"]
+    [   61, "lift"]
     ]
   },
   {
@@ -76,11 +75,13 @@
     "excluded": false,
     "frames": 301,
     "note": "",
-    "events": {"grasp_open": 3, "grasp_close": 100, "cut": null},
+    "events": {"grasp_open": 3, "grasp_close": 56, "cut": 131},
     "marks": [
     [    0, "preparing"],
     [    3, "grasp_approach"],
-    [  100, "lift"]
+    [   56, "lift"],
+    [   92, "cut_approach"],
+    [  131, "post_cut_retract"]
     ]
   },
   {
@@ -89,11 +90,13 @@
     "excluded": false,
     "frames": 305,
     "note": "",
-    "events": {"grasp_open": 2, "grasp_close": 75, "cut": null},
+    "events": {"grasp_open": 2, "grasp_close": 56, "cut": 210},
     "marks": [
     [    0, "preparing"],
     [    2, "grasp_approach"],
-    [   75, "lift"]
+    [   56, "lift"],
+    [   88, "cut_approach"],
+    [  210, "post_cut_retract"]
     ]
   },
   {
@@ -102,11 +105,12 @@
     "excluded": false,
     "frames": 372,
     "note": "",
-    "events": {"grasp_open": 4, "grasp_close": 130, "cut": null},
+    "events": {"grasp_open": 4, "grasp_close": 99, "cut": 269},
     "marks": [
     [    0, "preparing"],
     [    4, "grasp_approach"],
-    [  130, "lift"]
+    [   99, "cut_approach"],
+    [  269, "post_cut_retract"]
     ]
   },
   {
@@ -115,11 +119,13 @@
     "excluded": false,
     "frames": 525,
     "note": "",
-    "events": {"grasp_open": 6, "grasp_close": 217, "cut": null},
+    "events": {"grasp_open": 6, "grasp_close": 148, "cut": 361},
     "marks": [
     [    0, "preparing"],
     [    6, "grasp_approach"],
-    [  217, "lift"]
+    [  148, "lift"],
+    [  240, "cut_approach"],
+    [  361, "post_cut_retract"]
     ]
   },
   {
@@ -128,11 +134,13 @@
     "excluded": false,
     "frames": 4187,
     "note": "",
-    "events": {"grasp_open": 3, "grasp_close": 161, "cut": null},
+    "events": {"grasp_open": 3, "grasp_close": 118, "cut": 1550},
     "marks": [
     [    0, "preparing"],
     [    3, "grasp_approach"],
-    [  161, "lift"]
+    [  118, "lift"],
+    [ 1334, "cut_approach"],
+    [ 1550, "post_cut_retract"]
     ]
   },
   {
