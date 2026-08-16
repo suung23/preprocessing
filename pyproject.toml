@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rosota-preprocess"
+version = "0.1.0"
+description = "Recorded surgical teleoperation to a training-ready dataset, with the contracts written down"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.0",
+    "scipy>=1.11",
+    "h5py>=3.10",
+    "pyarrow>=14.0",
+]
+
+[project.optional-dependencies]
+# to_lerobot writes through LeRobot; the rest of the pipeline reads the parquet
+# files directly and does not need it installed.
+lerobot = ["lerobot"]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "scripts"]
