@@ -1,0 +1,170 @@
+[
+  {
+    "episode": "20260712_112403",
+    "reviewed": false,
+    "excluded": false,
+    "frames": 941,
+    "note": "",
+    "events": {"jaw_open": 189, "grasp_close": 517, "cut_close": 921},
+    "marks": [
+    [    0, "preparing"],
+    [  189, "grasp_approach"],
+    [  517, "lift"],
+    [  666, "hold"],
+    [  741, "cut_approach"],
+    [  921, "post_cut_retract"]
+    ]
+  },
+  {
+    "episode": "20260712_114142",
+    "reviewed": false,
+    "excluded": false,
+    "frames": 737,
+    "note": "",
+    "events": {"jaw_open": 6, "grasp_close": 74, "cut_close": null},
+    "marks": [
+    [    0, "preparing"],
+    [    6, "grasp_approach"],
+    [   74, "lift"],
+    [  595, "hold"]
+    ]
+  },
+  {
+    "episode": "20260712_114258",
+    "reviewed": false,
+    "excluded": false,
+    "frames": 302,
+    "note": "",
+    "events": {"jaw_open": 1, "grasp_close": 197, "cut_close": null},
+    "marks": [
+    [    0, "preparing"],
+    [    1, "grasp_approach"],
+    [  197, "lift"],
+    [  301, "hold"]
+    ]
+  },
+  {
+    "episode": "20260712_122425",
+    "reviewed": false,
+    "excluded": false,
+    "frames": 2086,
+    "note": "",
+    "events": {"jaw_open": 4, "grasp_close": 115, "cut_close": 392},
+    "marks": [
+    [    0, "preparing"],
+    [    4, "grasp_approach"],
+    [  115, "lift"],
+    [  211, "hold"],
+    [  212, "cut_approach"],
+    [  392, "post_cut_retract"]
+    ]
+  },
+  {
+    "episode": "20260712_155846",
+    "reviewed": false,
+    "excluded": false,
+    "frames": 399,
+    "note": "",
+    "events": {"jaw_open": 4, "grasp_close": 75, "cut_close": 358},
+    "marks": [
+    [    0, "preparing"],
+    [    4, "grasp_approach"],
+    [   75, "lift"],
+    [  171, "hold"],
+    [  178, "cut_approach"],
+    [  358, "post_cut_retract"]
+    ]
+  },
+  {
+    "episode": "20260712_112042",
+    "reviewed": false,
+    "excluded": false,
+    "frames": 301,
+    "note": "",
+    "events": {"jaw_open": 3, "grasp_close": 100, "cut_close": null},
+    "marks": [
+    [    0, "preparing"],
+    [    3, "grasp_approach"],
+    [  100, "lift"],
+    [  247, "hold"]
+    ]
+  },
+  {
+    "episode": "20260712_154802",
+    "reviewed": false,
+    "excluded": false,
+    "frames": 305,
+    "note": "",
+    "events": {"jaw_open": 2, "grasp_close": 75, "cut_close": null},
+    "marks": [
+    [    0, "preparing"],
+    [    2, "grasp_approach"],
+    [   75, "lift"],
+    [  304, "hold"]
+    ]
+  },
+  {
+    "episode": "20260712_152340",
+    "reviewed": false,
+    "excluded": false,
+    "frames": 372,
+    "note": "",
+    "events": {"jaw_open": 4, "grasp_close": 130, "cut_close": null},
+    "marks": [
+    [    0, "preparing"],
+    [    4, "grasp_approach"],
+    [  130, "lift"],
+    [  369, "hold"]
+    ]
+  },
+  {
+    "episode": "20260712_120227",
+    "reviewed": false,
+    "excluded": false,
+    "frames": 525,
+    "note": "",
+    "events": {"jaw_open": 6, "grasp_close": 217, "cut_close": null},
+    "marks": [
+    [    0, "preparing"],
+    [    6, "grasp_approach"],
+    [  217, "lift"],
+    [  407, "hold"]
+    ]
+  },
+  {
+    "episode": "20260712_151427",
+    "reviewed": false,
+    "excluded": false,
+    "frames": 4187,
+    "note": "",
+    "events": {"jaw_open": 3, "grasp_close": 161, "cut_close": null},
+    "marks": [
+    [    0, "preparing"],
+    [    3, "grasp_approach"],
+    [  161, "lift"],
+    [ 4108, "hold"]
+    ]
+  },
+  {
+    "episode": "20260712_104629",
+    "reviewed": false,
+    "excluded": false,
+    "frames": 842,
+    "note": "",
+    "events": {"jaw_open": null, "grasp_close": null, "cut_close": null},
+    "marks": [
+    [    0, "preparing"]
+    ]
+  },
+  {
+    "episode": "20260712_164155",
+    "reviewed": false,
+    "excluded": false,
+    "frames": 302,
+    "note": "",
+    "events": {"jaw_open": null, "grasp_close": null, "cut_close": null},
+    "marks": [
+    [    0, "preparing"]
+    ]
+  }
+]

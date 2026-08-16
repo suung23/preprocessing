@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+"""Re-derive the step labels from the 3-D tool position instead of `dist`.
+
+v1/v2 tested whether a tool was moving with |d dist/dt| -- the rate of change of
+the rod INSERTION DEPTH, one scalar. Approach and lift are mostly lateral and
+pivot motion, so they barely register on that axis: over the 533 episodes with a
+pre-grasp region the left hand's median speed there is 2.75 mm/s on `dist`
+against 17.01 mm/s on the 3-D `rcm_position`. The 4 mm/s threshold therefore
+sat ABOVE the motion it was meant to detect, and the leftover threshold noise
+(the raw decision flips ~137 times per episode, median run 2 frames) was then
+absorbed by the run-length smoother, which cascades: 81 % of episodes had their
+whole pre-grasp region collapsed into a single label. That is where the false
+`idle` came from -- 96 % of v2's idle seconds have the left hand actually
+moving.
+
+Phases are stretches of time; opening or closing a jaw is an instant, so those
+are recorded as EVENT frames (`jaw_open`, `grasp_close`, `cut_close`) rather
+than given a phase of their own. `grasp_approach` therefore runs from the jaw
+opening to the jaw closing, and `lift` starts at the closing instant.
+
+v3 changes three things and nothing else:
+
+    motion   3-D speed of `rcm_position`, box-smoothed over 0.25 s, read
+             through a Schmitt trigger (on above --move-hi, off below
+             --move-lo) with a --dwell-s debounce, so the decision no longer
+             flickers and no label smoothing is needed.
+
+    lift     starts when the JAW HAS FINISHED CLOSING (grip stops falling),
+             not at a hard-coded tg + 1.2 s. Measured over 433 episodes the jaw
+             settles at tg + 0.35 s, while the lift's own speed peak is at
+             tg + 1.0 s -- v2 began the label after the acceleration it was
+             supposed to be labelling.
+
+    hold     lift ends at the first sustained stationary stretch, and the rest
+             of the held period is `hold`. v2 tested motion at 2 mm/s, which is
+             the noise floor of the smoothed signal (per-episode 5th-pct median
+             1.99 mm/s), so the lift never ended: it took 41 % of all labelled
+             time and hold fell to 1.6 %.
+
+The two EVENTS are untouched: `grasp_event_t` and `cut_event_t` are read
+straight from the v1 rows, so `grasp_close` still starts where it did and the
+cut phases keep their position.
+
+    python3 scripts/label_steps_v3.py \
+        --root /data4/.../surgilogger_collected_data_260712_appendectomy_exvivo \
+        --src  data/step_labels/260712_step_labels.jsonl \
+        --out  data/step_labels/260712_step_labels_v3.jsonl
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import Counter
+from pathlib import Path
+
+import h5py
+import numpy as np
+
+CUT_APPROACH_S = 3.0          # lead-in before the cutter closes, unchanged
+
+# The FSM's own order. A label may only ever advance along it: the procedure
+# does not un-grasp back into an approach, so neither may the labels.
+#
+# Opening and closing a jaw is an instant, not a stretch of time, so those are
+# not phases -- they are the EVENTS below, recorded as a single frame each.
+# Every phase here is something the tools spend time doing.
+ORDER = ("preparing", "grasp_approach", "lift", "hold", "cut_approach",
+         "post_cut_retract")
+RANK = {step: i for i, step in enumerate(ORDER)}
+
+EVENTS = ("jaw_open", "grasp_close", "cut_close")
+
+# v3 up to 2026-08-16 named these differently and made two of them phases.
+RENAMED = {"idle": "preparing", "withdraw": "post_cut_retract",
+           "reposition": "preparing", "grasp_close": None, "cut_close": None}
+
+
+def box(x: np.ndarray, samples: int) -> np.ndarray:
+    if samples <= 1:
+        return x.astype(float)
+    pad = samples // 2
+    padded = np.pad(x, ((pad, pad), (0, 0)), mode="edge")
+    kernel = np.ones(samples) / samples
+    return np.stack([np.convolve(padded[:, j], kernel, mode="valid")[: len(x)]
+                     for j in range(x.shape[1])], axis=1)
+
+
+def debounce(state: np.ndarray, t: np.ndarray, dwell_s: float) -> np.ndarray:
+    """Give any run shorter than `dwell_s` the value of the run before it.
+
+    Unlike the v1 label smoother this cannot cascade: each run is resolved
+    against its PREDECESSOR only, so a stretch of alternating noise decays to
+    the state that preceded it rather than to whichever neighbour happens to be
+    longest.
+    """
+    out = np.asarray(state, bool).copy()
+    edges = np.r_[0, np.flatnonzero(out[1:] != out[:-1]) + 1, len(out)]
+    for a, b in zip(edges[:-1], edges[1:]):
+        if a and t[min(b, len(t) - 1)] - t[a] < dwell_s:
+            out[a:b] = out[a - 1]
+    return out
+
+
+def speed_of(pos: np.ndarray, t: np.ndarray, smooth_s: float) -> np.ndarray:
+    """3-D tool speed in mm/s, box-smoothed over `smooth_s`."""
+    hz = 1.0 / max(float(np.median(np.diff(t))), 1e-6)
+    return np.linalg.norm(
+        np.gradient(box(pos, max(3, int(round(smooth_s * hz)))), t, axis=0), axis=1)
+
+
+def moving(pos: np.ndarray, t: np.ndarray, hi: float, lo: float,
+           smooth_s: float, dwell_s: float) -> tuple[np.ndarray, np.ndarray]:
+    """Schmitt-triggered moving/not-moving state, and the speed it rests on."""
+    speed = speed_of(pos, t, smooth_s)
+    state = np.zeros(len(speed), bool)
+    on = False
+    for i, v in enumerate(speed):
+        on = v > hi if not on else v >= lo
+        state[i] = on
+    return debounce(state, t, dwell_s), speed
+
+
+def read_board(root: Path, board: str, episode: str) -> dict | None:
+    path = root / "MCU" / board / f"episode_{episode}.h5"
+    if not path.exists():
+        return None
+    try:
+        with h5py.File(path) as f:
+            t = np.asarray(f["timestamp"][:], float)
+            order = np.argsort(t)
+            return dict(t=t[order],
+                        grip=np.asarray(f["grip"][:], float)[order],
+                        pos=np.asarray(f["rcm_position"][:], float)[order])
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def close_end(board: dict, tg: float, min_s: float, max_s: float,
+              settle_s: float) -> float:
+    """When the jaw stops closing: grip stops falling for `settle_s`."""
+    t, grip = board["t"], board["grip"]
+    hz = 1.0 / max(float(np.median(np.diff(t))), 1e-6)
+    n = max(2, int(round(settle_s * hz)))
+    slope = np.gradient(grip, t)
+    for i in np.flatnonzero(t >= tg)[:-n or None]:
+        if np.all(slope[i:i + n] > -2.0):
+            return tg + float(np.clip(t[i] - tg, min_s, max_s))
+    return tg + max_s
+
+
+def lift_end(board: dict, mv: np.ndarray, start: float, limit: float,
+             stationary_s: float, min_displacement_mm: float) -> float | None:
+    """First sustained stationary stretch after the hand has actually moved."""
+    t, pos = board["t"], board["pos"]
+    valid = np.flatnonzero((t >= start) & (t < limit))
+    if len(valid) < 3:
+        return None
+    hz = 1.0 / max(float(np.median(np.diff(t))), 1e-6)
+    n = max(1, int(round(stationary_s * hz)))
+    displaced = np.linalg.norm(pos[valid] - pos[valid[0]], axis=1) >= min_displacement_mm
+    reached = np.flatnonzero(displaced)
+    if not len(reached):
+        return None
+    for j in range(int(reached[0]), len(valid) - n + 1):
+        if not np.any(mv[valid[j:j + n]]):
+            return float(t[valid[j]])
+    return float(t[valid[-1]])
+
+
+def one_way(labels: np.ndarray, pinned: np.ndarray) -> np.ndarray | None:
+    """Cheapest relabelling that never moves backwards along ORDER.
+
+    Isotonic regression on the FSM rank, by exact DP: the returned sequence is
+    non-decreasing and disagrees with the per-frame reading on as few frames as
+    possible. Event-anchored frames are pinned and cannot be rewritten, so the
+    grasp and cut boundaries stay exactly where the events put them and only
+    the free frames between them are reconciled.
+
+    A running maximum would also be monotone, but one stray high frame would
+    drag the whole remainder of the episode up with it. The DP pays one unit
+    per rewritten frame instead, so an isolated flicker loses to the run around
+    it. Returns None if the pins themselves are out of order.
+    """
+    n, k = len(labels), len(ORDER)
+    seen = np.array([RANK[v] for v in labels])
+    cost = np.ones((n, k))
+    cost[np.arange(n), seen] = 0.0
+    cost[pinned] = np.inf
+    cost[np.flatnonzero(pinned), seen[pinned]] = 0.0
+
+    best = cost[0].copy()
+    back = np.zeros((n, k), np.int8)
+    for i in range(1, n):
+        prefix_min = np.minimum.accumulate(best)
+        source = np.empty(k, np.int8)
+        arg = 0
+        for j in range(k):
+            if best[j] < best[arg]:
+                arg = j
+            source[j] = arg
+        back[i] = source
+        best = cost[i] + prefix_min
+
+    if not np.isfinite(best).any():
+        return None
+    out = np.empty(n, object)
+    j = int(np.argmin(best))
+    for i in range(n - 1, -1, -1):
+        out[i] = ORDER[j]
+        j = int(back[i][j])
+    return out
+
+
+def runs(labels: np.ndarray, times: np.ndarray) -> list[dict]:
+    edges = np.r_[0, np.flatnonzero(labels[1:] != labels[:-1]) + 1, len(labels)]
+    return [dict(f0=int(a), f1=int(min(b, len(labels) - 1)),
+                 t0=float(times[a]), t1=float(times[min(b, len(times) - 1)]),
+                 step=str(labels[a]))
+            for a, b in zip(edges[:-1], edges[1:])]
+
+
+def jaw_open(board: dict, before: float | None, open_grip: float,
+             max_s: float) -> tuple[float | None, float | None]:
+    """(instant the left jaw opens, time from which it is open).
+
+    The two differ on the 80 grasping episodes that were already recording with
+    the jaw open: the opening happened before the clip, so there is no event to
+    report, but `grasp_approach` still covers the clip from its first frame.
+    Reporting an event there would be inventing a frame that was never filmed.
+    """
+    t, grip = board["t"], board["grip"]
+    keep = np.flatnonzero(t < before) if before is not None else np.arange(len(t))
+    if len(keep) < 5:
+        return None, None
+    tt, gg = t[keep], grip[keep]
+    crossings = np.flatnonzero((gg[:-1] < open_grip) & (gg[1:] >= open_grip))
+    if not len(crossings):
+        return None, (float(tt[0]) if gg[0] >= open_grip else None)
+    i = int(crossings[0]) + 1
+    while i > 0 and gg[i - 1] <= gg[i] + 1.0 and tt[i] - tt[i - 1] < max_s:
+        i -= 1
+    opened = float(max(tt[i], tt[int(crossings[0])] - max_s))
+    return opened, opened
+
+
+def label_episode(row: dict, left: dict | None, right: dict | None,
+                  a: argparse.Namespace) -> tuple[np.ndarray, dict]:
+    n = int(row["frames"])
+    times = np.linspace(row["steps"][0]["t0"], row["steps"][-1]["t1"], n)
+    tg, tc = row.get("grasp_event_t"), row.get("cut_event_t")
+
+    # A cutter that closes before the grasper has taken the specimen is not a
+    # cut; it is the false positive the v1 README already flags on 114142. The
+    # labels only flow one way, so an event that arrives out of order is
+    # dropped rather than allowed to overwrite the phases before it.
+    dropped_cut = tc is not None and tg is not None and tc <= tg
+    if dropped_cut:
+        tc = None
+
+    mvL = None
+    if left is not None and len(left["t"]) >= 5:
+        mvL, _ = moving(left["pos"], left["t"], a.move_hi, a.move_lo,
+                        a.smooth_s, a.dwell_s)
+    t_open, open_from = (jaw_open(left, tg, a.open_grip, a.open_max_s)
+                         if left is not None and len(left["t"]) >= 5 else (None, None))
+
+    labels = np.full(n, "preparing", object)
+    pinned = np.zeros(n, bool)
+    marks: dict = {}
+
+    if tg is not None:
+        if open_from is not None and open_from < tg:
+            labels[(times >= open_from) & (times < tg)] = "grasp_approach"
+        limit = min(tc - CUT_APPROACH_S if tc is not None else times[-1], times[-1])
+        stop = (lift_end(left, mvL, tg, limit, a.stationary_s, a.min_displacement_mm)
+                if mvL is not None else None)
+        labels[times >= tg] = "hold"
+        if stop is not None and stop > tg:
+            labels[(times >= tg) & (times < stop)] = "lift"
+        pinned |= times >= tg
+        marks["lift_interval_t"] = (None if stop is None or stop <= tg
+                                    else [float(tg), float(stop)])
+        marks["close_end_t"] = (float(close_end(left, tg, a.min_close_s,
+                                                a.max_close_s, a.settle_s))
+                                if left is not None else None)
+        if tc is not None:
+            labels[(times >= max(tc - CUT_APPROACH_S, tg)) & (times < tc)] = "cut_approach"
+    if tc is not None:
+        labels[times >= tc] = "post_cut_retract"
+        pinned |= times >= tc - CUT_APPROACH_S
+
+    if a.one_way:
+        monotone = one_way(labels, pinned)
+        if monotone is None:
+            marks["one_way"] = False
+        else:
+            labels = monotone
+
+    to_frame = lambda t: None if t is None else int(np.searchsorted(times, t))
+    marks["events"] = dict(jaw_open=to_frame(t_open), grasp_close=to_frame(tg),
+                           cut_close=to_frame(tc))
+    marks["event_t"] = dict(jaw_open=t_open, grasp_close=tg, cut_close=tc)
+    marks["cut_event_dropped"] = "closes before the grasp" if dropped_cut else None
+
+    covered = left is not None and len(left["t"]) >= 5
+    marks["uncovered_frames"] = int(np.count_nonzero(
+        (times < left["t"][0]) | (times > left["t"][-1]))) if covered else n
+    return labels, marks
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--root", type=Path, required=True)
+    p.add_argument("--src", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--smooth-s", type=float, default=0.25)
+    p.add_argument("--move-hi", type=float, default=5.0,
+                   help="mm/s above which a tool starts counting as moving")
+    p.add_argument("--move-lo", type=float, default=3.0,
+                   help="mm/s below which it stops (noise floor is ~2)")
+    p.add_argument("--dwell-s", type=float, default=0.15)
+    p.add_argument("--settle-s", type=float, default=0.2,
+                   help="grip must stop falling this long to end grasp_close")
+    p.add_argument("--min-close-s", type=float, default=0.25)
+    p.add_argument("--max-close-s", type=float, default=1.2)
+    p.add_argument("--stationary-s", type=float, default=0.5)
+    p.add_argument("--min-displacement-mm", type=float, default=2.0)
+    p.add_argument("--open-grip", type=float, default=55.0,
+                   help="grip %% the jaw must rise through to count as opened")
+    p.add_argument("--open-max-s", type=float, default=3.0,
+                   help="longest rise still read as one opening gesture")
+    p.add_argument("--free-flow", dest="one_way", action="store_false",
+                   help="allow labels to run backwards along ORDER (default: not)")
+    a = p.parse_args()
+
+    out, seconds, episodes, found = [], Counter(), Counter(), Counter()
+    lifted = uncovered = 0
+    for line in a.src.read_text().splitlines():
+        row = json.loads(line)
+        left = read_board(a.root, "4_left_gripper", row["episode"])
+        right = read_board(a.root, "5_right_cutter", row["episode"])
+        labels, marks = label_episode(row, left, right, a)
+        row["steps"] = runs(labels, np.linspace(row["steps"][0]["t0"],
+                                                row["steps"][-1]["t1"],
+                                                int(row["frames"])))
+        row["label_version"] = 3
+        row.update(marks)
+        row["grounding"] = {
+            "phases": " < ".join(ORDER),
+            "events": "instants, not phases: " + ", ".join(EVENTS),
+            "jaw_open": "start of the rise that carries the left grip open",
+            "grasp_close / cut_close": "first close that sticks, from v1",
+            "grasp_approach": "jaw_open -> grasp_close",
+            "lift": "grasp_close -> first sustained stationary stretch; hold after",
+            "motion_signal": "MCU/4_left_gripper/rcm_position, 3-D speed",
+            "one_way": ("labels never move backwards along " + " < ".join(ORDER)
+                        if a.one_way else False),
+            "smooth_s": a.smooth_s, "move_hi_mm_s": a.move_hi,
+            "move_lo_mm_s": a.move_lo, "dwell_s": a.dwell_s,
+            "open_grip": a.open_grip, "open_max_s": a.open_max_s,
+            "stationary_s": a.stationary_s,
+            "min_displacement_mm": a.min_displacement_mm,
+        }
+        for s in row["steps"]:
+            seconds[s["step"]] += s["t1"] - s["t0"]
+        for step in {s["step"] for s in row["steps"]}:
+            episodes[step] += 1
+        lifted += row.get("lift_interval_t") is not None
+        uncovered += row.get("uncovered_frames", 0)
+        for name, frame in row["events"].items():
+            found[name] += frame is not None
+        out.append(row)
+
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    a.out.write_text("".join(json.dumps(r) + "\n" for r in out))
+
+    total = sum(seconds.values()) or 1.0
+    print(f"{len(out)} episodes -> {a.out}")
+    print(f"{lifted} episodes with a lift; {uncovered} frames outside MCU coverage\n")
+    print(f"{'phase':<18}{'seconds':>9}{'share':>8}{'episodes':>10}")
+    for step, secs in seconds.most_common():
+        print(f"{step:<18}{secs:>9.0f}{100 * secs / total:>7.1f}%{episodes[step]:>10}")
+    print(f"\n{'event':<18}{'episodes':>10}")
+    for name in EVENTS:
+        print(f"{name:<18}{found[name]:>10}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

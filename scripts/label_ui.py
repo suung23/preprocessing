@@ -1,0 +1,539 @@
+#!/usr/bin/env python3
+"""Local web UI for dragging phase boundaries. Keyboard-first, auto-saving.
+
+Writes the same manual file `manual_labels.py` reads, under the same one-way
+rule, so the UI and the CLI are two doors into one artefact: fix a few episodes
+here, then `tune` the thresholds against them and regenerate the rest.
+
+The source clips are 4K 10-bit HEVC and no browser will play them, so each
+episode is transcoded once to a small H.264 proxy. That decode is the whole
+cost -- 69 s for a 16 s episode, and no faster with a lighter encoder -- so the
+clips are built in parallel behind the server and cached: the UI answers
+immediately, and each episode's picture appears as its proxy lands. Transcoding
+keeps the frame count identical (`-vsync 0`), so a proxy frame IS the frame the
+labels index, and the page maps time to frame through the proxy's own duration
+rather than a nominal fps.
+
+    python3 scripts/label_ui.py --root ~/Datasets/...260712... \
+        --labels data/step_labels/260712_step_labels_v3.jsonl \
+        --manual data/step_labels/260712_manual.json
+
+    drag a boundary on the bar, or:
+    left/right  step a frame (shift: 10)      1-9  set that phase at the playhead
+    space       play/pause                    x    delete the nearest boundary
+    j / k       previous / next episode       r    toggle reviewed
+
+Every edit saves itself. Nothing else to press.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from label_steps_v3 import EVENTS, ORDER, read_board, speed_of         # noqa: E402
+from manual_labels import (                                            # noqa: E402
+    dump_manual, events_of, load_manual, load_rows, marks_of, validate,
+)
+
+COLORS = {"preparing": "#6b7280", "grasp_approach": "#3b82f6", "lift": "#f59e0b",
+          "hold": "#10b981", "cut_approach": "#06b6d4", "post_cut_retract": "#8b5cf6"}
+EVENT_COLORS = {"jaw_open": "#38bdf8", "grasp_close": "#fde047",
+                "cut_close": "#fb7185"}
+EPISODE_RE = re.compile(r"^\d{8}_\d{6}$")
+
+PAGE = r"""<!doctype html>
+<meta charset="utf-8"><title>phase labeller</title>
+<style>
+body{margin:0;background:#0b0f14;color:#e6edf5;font:13px/1.5 ui-sans-serif,system-ui,sans-serif}
+header{display:flex;gap:14px;align-items:center;padding:8px 14px;border-bottom:1px solid #243040}
+main{padding:14px;max-width:1200px;margin:0 auto}
+video{width:100%;max-height:46vh;background:#000;border-radius:6px;display:block}
+canvas{width:100%;display:block;margin-top:12px;border-radius:6px;background:#141b24;cursor:pointer}
+select{background:#141b24;color:#e6edf5;border:1px solid #243040;border-radius:6px;padding:5px 9px;font:inherit}
+.dim{color:#8b9bb0}.bad{color:#fca5a5}
+kbd{background:#141b24;border:1px solid #243040;border-radius:4px;padding:1px 5px;font-size:11px}
+b.chip{display:inline-block;width:9px;height:9px;border-radius:2px;margin:0 5px 0 12px}
+</style>
+<header>
+  <select id=episode></select>
+  <span id=frame class=dim></span>
+  <span style=flex:1></span>
+  <button id=exclude>exclude episode</button>
+  <span id=status class=dim></span>
+</header>
+<main>
+  <video id=video preload=auto></video>
+  <canvas id=strip height=176></canvas>
+  <div id=legend class=dim style="margin-top:10px"></div>
+  <div class=dim style="margin-top:8px">
+    drag a boundary or an event pin &nbsp;·&nbsp; <kbd>←</kbd><kbd>→</kbd> frame
+    (<kbd>shift</kbd> ×10) &nbsp;·&nbsp; <kbd>1</kbd>–<kbd>6</kbd> set phase here
+    &nbsp;·&nbsp; <kbd>q</kbd><kbd>w</kbd><kbd>e</kbd> set jaw_open / grasp_close / cut_close here
+    &nbsp;·&nbsp; <kbd>x</kbd> delete nearest &nbsp;·&nbsp; <kbd>space</kbd> play
+    &nbsp;·&nbsp; <kbd>j</kbd><kbd>k</kbd> episode &nbsp;·&nbsp; <kbd>r</kbd> reviewed
+    &nbsp;·&nbsp; <kbd>d</kbd> exclude
+  </div>
+</main>
+<script>
+const COLORS = __COLORS__, ORDER = __ORDER__;
+const EVENTS = __EVENTS__, EVENT_COLORS = __EVENT_COLORS__;
+const EVENT_KEYS = ['q', 'w', 'e'];              // one per EVENTS entry
+const PHASE_LANE = 46, PIN_LANE = [58, 76];
+const $ = s => document.querySelector(s);
+const video = $('#video'), strip = $('#strip'), ctx = strip.getContext('2d');
+let list = [], ep = null, S = null, drag = null, timer = 0;
+
+const N = () => S.frames;
+const at = () => video.duration ? Math.min(N() - 1,
+    Math.round(video.currentTime / video.duration * N())) : 0;
+const seek = f => { if (!video.duration) return;
+    video.currentTime = (Math.max(0, Math.min(N() - 1, f)) + 0.5) / N() * video.duration; };
+
+const tag = e => e.excluded ? '✗' : e.reviewed ? '✓' : '·';
+const optionText = e => `${tag(e)} ${e.episode} (${e.frames}f)`;
+
+async function boot(){
+  list = await (await fetch('/api/episodes')).json();
+  $('#episode').innerHTML = list.map(e =>
+    `<option value="${e.episode}">${optionText(e)}</option>`).join('');
+  $('#legend').innerHTML = ORDER.map((p, i) =>
+    `<b class=chip style="background:${COLORS[p]}"></b>${i+1} ${p}`).join('')
+    + EVENTS.map((n, i) =>
+    `<b class=chip style="background:${EVENT_COLORS[n]}"></b>${EVENT_KEYS[i]} ${n}`).join('');
+  await load(ep || list[0].episode);
+  const tick = () => { if (S) draw(); requestAnimationFrame(tick); };
+  tick();
+}
+
+async function load(name){
+  ep = name; $('#episode').value = ep;
+  S = await (await fetch('/api/episode/' + ep)).json();
+  $('#exclude').textContent = S.excluded ? 'excluded — restore' : 'exclude episode';
+  if (S.ready) { video.src = '/proxy/' + ep + '.mp4'; say(''); }
+  else { video.removeAttribute('src'); say('building this clip…'); waitForProxy(name); }
+  draw();
+}
+
+async function waitForProxy(name){        // the marks are editable meanwhile
+  if (ep !== name) return;
+  const r = await (await fetch('/api/episode/' + name)).json();
+  if (ep !== name) return;
+  if (!r.ready) return setTimeout(() => waitForProxy(name), 3000);
+  S.ready = true; video.src = '/proxy/' + name + '.mp4'; say('');
+}
+
+function say(text, bad){ $('#status').textContent = text;
+  $('#status').className = bad ? 'bad' : 'dim'; }
+
+function phaseAt(f){ let p = S.marks[0][1];
+  for (const [g, q] of S.marks) if (f >= g) p = q; return p; }
+
+function save(){
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    const r = await (await fetch('/api/episode/' + ep, {method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({marks: S.marks, events: S.events,
+                            reviewed: S.reviewed, excluded: S.excluded})})).json();
+    if (!r.ok) return say(r.error, true);
+    say(S.excluded ? 'excluded' : 'saved');
+    const row = list.find(e => e.episode === ep);
+    if (row){ row.reviewed = S.reviewed; row.excluded = S.excluded;
+      const o = [...$('#episode').options].find(o => o.value === ep);
+      if (o) o.textContent = optionText(row); }
+  }, 250);
+}
+
+function edit(fn){ fn(); S.reviewed = true; sortMarks(); save(); draw(); }
+function sortMarks(){ S.marks.sort((a, b) => a[0] - b[0]); }
+
+function setEvent(i, frame){
+  const name = EVENTS[i];
+  if (frame !== null){                            // instants run one way too
+    for (let j = 0; j < i; j++){ const f = S.events[EVENTS[j]];
+      if (f !== null && f > frame) return say(`${name} would land before ${EVENTS[j]}`, true); }
+    for (let j = i + 1; j < EVENTS.length; j++){ const f = S.events[EVENTS[j]];
+      if (f !== null && f < frame) return say(`${name} would land after ${EVENTS[j]}`, true); }
+  }
+  edit(() => S.events[name] = frame);
+}
+
+function toggleExcluded(){
+  S.excluded = !S.excluded;
+  $('#exclude').textContent = S.excluded ? 'excluded — restore' : 'exclude episode';
+  save(); draw();
+}
+
+function setPhase(rank){
+  const f = at(), phase = ORDER[rank];
+  const lo = Math.max(...S.marks.filter(m => m[0] < f).map(m => ORDER.indexOf(m[1])), 0);
+  const hi = Math.min(...S.marks.filter(m => m[0] > f).map(m => ORDER.indexOf(m[1])), ORDER.length - 1);
+  if (rank < lo || rank > hi) return say(`${phase} would run backwards here`, true);
+  edit(() => { const i = S.marks.findIndex(m => m[0] === f);
+    if (i >= 0) S.marks[i][1] = phase; else S.marks.push([f, phase]); });
+}
+
+function nearest(f){                       // boundary index closest to a frame, never 0
+  let best = -1, d = Infinity;
+  S.marks.forEach(([g], i) => { if (i && Math.abs(g - f) < d){ d = Math.abs(g - f); best = i; } });
+  return best;
+}
+
+function draw(){
+  const W = strip.getBoundingClientRect().width, dpr = devicePixelRatio, H = 176;
+  strip.width = W * dpr; strip.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const X = f => f / N() * W;
+  ctx.globalAlpha = S.excluded ? .3 : 1;
+  ctx.font = '10px ui-sans-serif';
+
+  S.marks.forEach(([f, p], i) => {
+    const x1 = X(i + 1 < S.marks.length ? S.marks[i+1][0] : N());
+    ctx.fillStyle = COLORS[p] || '#888';
+    ctx.fillRect(X(f), 0, Math.max(1, x1 - X(f)), 38);
+    if (!i) return;
+    ctx.fillStyle = '#fff'; ctx.fillRect(X(f) - 1, 0, 2, 44);          // grab handle
+    ctx.fillRect(X(f) - 4, 38, 9, 6);
+  });
+  S.derived.forEach(([f, p], i) => {
+    const x1 = X(i + 1 < S.derived.length ? S.derived[i+1][0] : N());
+    ctx.globalAlpha *= .4; ctx.fillStyle = COLORS[p] || '#888';
+    ctx.fillRect(X(f), 48, Math.max(1, x1 - X(f)), 9);
+    ctx.globalAlpha = S.excluded ? .3 : 1;
+  });
+  ctx.fillStyle = '#8b9bb0'; ctx.fillText('derived', 4, 57);
+
+  const trace = (pts, top, h, max, color, label) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath();
+    pts.forEach(([f, v], i) => { const x = X(f), y = top + h - Math.min(v / max, 1) * h;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke(); ctx.fillStyle = color; ctx.fillText(label, 4, top + 9);
+  };
+  trace(S.grip, 84, 34, 100, '#60a5fa', 'left grip');
+  trace(S.speed, 126, 40, 60, '#f59e0b', 'left speed 0–60 mm/s');
+
+  EVENTS.forEach(name => {                          // instants, draggable pins
+    const f = S.events[name];
+    if (f === null || f === undefined) return;
+    const c = EVENT_COLORS[name], x = X(f);
+    ctx.strokeStyle = c; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    const w = ctx.measureText(name).width + 8;
+    ctx.fillStyle = c; ctx.fillRect(x - w / 2, PIN_LANE[0], w, 14);
+    ctx.fillStyle = '#0b0f14'; ctx.fillText(name, x - w / 2 + 4, PIN_LANE[0] + 10);
+  });
+  ctx.globalAlpha = 1;
+
+  const x = X(at());
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath();
+  ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  $('#frame').textContent = `frame ${at()} / ${N() - 1}   ${phaseAt(at())}`
+    + (S.excluded ? '   ✗ excluded' : S.reviewed ? '   ✓ reviewed' : '');
+}
+
+function pinAt(f, px){                              // nearest event pin, in frames
+  let best = null, d = Infinity;
+  EVENTS.forEach(name => { const g = S.events[name];
+    if (g === null || g === undefined) return;
+    if (Math.abs(g - f) < d){ d = Math.abs(g - f); best = name; } });
+  return d / N() * px < 10 ? best : null;
+}
+
+const frameAtX = e => Math.round(e.offsetX / strip.getBoundingClientRect().width * N());
+
+strip.onmousedown = e => {
+  const px = strip.getBoundingClientRect().width, f = frameAtX(e), i = nearest(f);
+  const pin = pinAt(f, px);
+  if (e.offsetY >= PIN_LANE[0] && e.offsetY <= PIN_LANE[1] && pin) drag = {pin};
+  else if (e.offsetY < PHASE_LANE && i > 0 &&
+           Math.abs(S.marks[i][0] - f) / N() * px < 7) drag = {mark: i};
+  else seek(f);
+};
+addEventListener('mousemove', e => {
+  if (!drag) return;
+  const b = strip.getBoundingClientRect();
+  const f = Math.round((e.clientX - b.left) / b.width * N());
+  if (drag.pin !== undefined){
+    const i = EVENTS.indexOf(drag.pin);
+    let lo = 0, hi = N() - 1;
+    EVENTS.forEach((n, j) => { const g = S.events[n];
+      if (g === null || g === undefined || j === i) return;
+      if (j < i) lo = Math.max(lo, g); else hi = Math.min(hi, g); });
+    edit(() => S.events[drag.pin] = Math.max(lo, Math.min(hi, f)));
+    seek(S.events[drag.pin]);
+  } else {
+    const lo = S.marks[drag.mark - 1][0] + 1;
+    const hi = drag.mark + 1 < S.marks.length ? S.marks[drag.mark + 1][0] - 1 : N() - 1;
+    edit(() => S.marks[drag.mark][0] = Math.max(lo, Math.min(hi, f)));
+    seek(S.marks[drag.mark][0]);
+  }
+});
+addEventListener('mouseup', () => { drag = null; });
+$('#exclude').onclick = toggleExcluded;
+
+$('#episode').onchange = e => load(e.target.value);
+
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT') return;
+  const step = e.shiftKey ? 10 : 1;
+  const i = list.findIndex(x => x.episode === ep);
+  if (e.key === 'ArrowLeft') seek(at() - step);
+  else if (e.key === 'ArrowRight') seek(at() + step);
+  else if (e.key === ' ') video.paused ? video.play() : video.pause();
+  else if (e.key === 'j') load(list[Math.max(0, i - 1)].episode);
+  else if (e.key === 'k') load(list[Math.min(list.length - 1, i + 1)].episode);
+  else if (e.key === 'r'){ S.reviewed = !S.reviewed; save(); draw(); }
+  else if (e.key === 'd') toggleExcluded();
+  else if (e.key === 'x'){ const n = nearest(at());
+    if (n > 0) edit(() => S.marks.splice(n, 1)); }
+  else if (EVENT_KEYS.includes(e.key)){             // press again to clear it
+    const i = EVENT_KEYS.indexOf(e.key), f = at();
+    setEvent(i, S.events[EVENTS[i]] === f ? null : f);
+  }
+  else if (/^[1-9]$/.test(e.key) && +e.key <= ORDER.length) setPhase(+e.key - 1);
+  else return;
+  e.preventDefault();
+});
+addEventListener('resize', () => S && draw());
+boot();
+</script>
+"""
+
+
+def render_page() -> str:
+    return (PAGE.replace("__COLORS__", json.dumps(COLORS))
+                .replace("__ORDER__", json.dumps(list(ORDER)))
+                .replace("__EVENTS__", json.dumps(list(EVENTS)))
+                .replace("__EVENT_COLORS__", json.dumps(EVENT_COLORS)))
+
+
+def build_proxy(root: Path, proxy_dir: Path, episode: str) -> bool:
+    out = proxy_dir / f"{episode}.mp4"
+    if out.exists():
+        return True
+    source = root / "Blackmagic" / f"episode_hyperdeck_{episode}.mp4"
+    if not source.exists():
+        return False
+    tmp = out.with_suffix(".part.mp4")
+    # -vsync 0 keeps the frame count identical to the source, which is what
+    # makes a proxy frame index the same picture the labels do.
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-an",
+                    "-vf", "scale=960:-2", "-c:v", "libx264", "-preset", "veryfast",
+                    "-crf", "26", "-g", "15", "-vsync", "0", "-pix_fmt", "yuv420p",
+                    "-movflags", "+faststart", str(tmp)], check=False)
+    if not tmp.exists():
+        return False
+    tmp.rename(out)
+    return True
+
+
+def prepare(root: Path, proxy_dir: Path, episodes: list[str], jobs: int) -> None:
+    proxy_dir.mkdir(parents=True, exist_ok=True)
+    todo = [e for e in episodes if not (proxy_dir / f"{e}.mp4").exists()]
+    if not todo:
+        return
+    print(f"building {len(todo)} proxy clip(s) {jobs} at a time "
+          f"(~70 s each, once; cached in {proxy_dir})", flush=True)
+    done = 0
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for episode, ok in zip(todo, pool.map(
+                lambda e: build_proxy(root, proxy_dir, e), todo)):
+            done += 1
+            print(f"  [{done}/{len(todo)}] {episode} {'ok' if ok else 'FAILED'}", flush=True)
+
+
+class Store:
+    def __init__(self, a: argparse.Namespace):
+        self.root, self.manual_path, self.proxy_dir = a.root, a.manual, a.proxy_dir
+        self.rows = load_rows(a.labels)
+
+    def entries(self) -> list[dict]:
+        return load_manual(self.manual_path) if self.manual_path.exists() else []
+
+    def order(self) -> list[str]:
+        """Manual-file episodes first, in their own order, then the rest."""
+        listed = [e["episode"] for e in self.entries() if e["episode"] in self.rows]
+        return listed + [k for k in sorted(self.rows) if k not in set(listed)]
+
+    def entry(self, episode: str) -> dict:
+        for e in self.entries():
+            if e["episode"] == episode:
+                return e
+        row = self.rows[episode]
+        return dict(episode=episode, reviewed=False, excluded=False,
+                    frames=int(row["frames"]), note="",
+                    events=events_of(row), marks=marks_of(row))
+
+    def write(self, entry: dict) -> None:
+        entries = self.entries()
+        for i, e in enumerate(entries):
+            if e["episode"] == entry["episode"]:
+                entry["note"] = e.get("note", "")
+                entries[i] = entry
+                break
+        else:
+            entries.append(entry)
+        dump_manual(entries, self.manual_path)
+
+    def state(self, episode: str) -> dict:
+        row, entry = self.rows[episode], self.entry(episode)
+        n = int(row["frames"])
+        keep = np.linspace(0, n - 1, min(n, 900)).astype(int)
+        times = np.linspace(row["steps"][0]["t0"], row["steps"][-1]["t1"], n)
+        board = read_board(self.root, "4_left_gripper", episode)
+        if board is not None and len(board["t"]) >= 5:
+            speed = speed_of(board["pos"], board["t"], 0.25)
+            trace = lambda v: [[int(f), round(float(x), 1)] for f, x in
+                               zip(keep, np.interp(times[keep], board["t"], v))]
+            grip, speed = trace(board["grip"]), trace(speed)
+        else:
+            grip = speed = []
+        return dict(episode=episode, frames=n, marks=entry["marks"],
+                    events={k: entry.get("events", {}).get(k) for k in EVENTS},
+                    reviewed=bool(entry.get("reviewed")),
+                    excluded=bool(entry.get("excluded")),
+                    derived=marks_of(row), derived_events=events_of(row),
+                    grip=grip, speed=speed,
+                    ready=(self.proxy_dir / f"{episode}.mp4").exists())
+
+
+def handler(store: Store):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def reply(self, body: bytes, kind: str, code: int = 200, extra=()):
+            self.send_response(code)
+            self.send_header("content-type", kind)
+            self.send_header("content-length", str(len(body)))
+            for k, v in extra:
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def json(self, payload, code=200):
+            self.reply(json.dumps(payload).encode(), "application/json", code)
+
+        def known(self, episode: str) -> bool:
+            if EPISODE_RE.fullmatch(episode) and episode in store.rows:
+                return True
+            self.json(dict(error="unknown episode"), 404)
+            return False
+
+        def video(self, path: Path):
+            size = path.stat().st_size
+            start, end = 0, size - 1
+            rng = self.headers.get("Range")
+            if rng and (m := re.match(r"bytes=(\d*)-(\d*)", rng)):
+                start = int(m.group(1)) if m.group(1) else max(0, size - int(m.group(2)))
+                if m.group(1) and m.group(2):
+                    end = min(int(m.group(2)), end)
+            if start >= size:
+                return self.reply(b"", "video/mp4", 416,
+                                  [("content-range", f"bytes */{size}")])
+            length = end - start + 1
+            self.send_response(206 if rng else 200)
+            self.send_header("content-type", "video/mp4")
+            self.send_header("accept-ranges", "bytes")
+            self.send_header("content-length", str(length))
+            if rng:
+                self.send_header("content-range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            with path.open("rb") as f:
+                f.seek(start)
+                while length > 0:
+                    chunk = f.read(min(262144, length))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    length -= len(chunk)
+
+        def do_GET(self):
+            path = unquote(self.path.split("?")[0])
+            if path == "/":
+                self.reply(render_page().encode(), "text/html; charset=utf-8")
+            elif path == "/api/episodes":
+                entries = {e["episode"]: e for e in store.entries()}
+                self.json([dict(episode=k, frames=int(store.rows[k]["frames"]),
+                                reviewed=bool(entries.get(k, {}).get("reviewed")),
+                                excluded=bool(entries.get(k, {}).get("excluded")))
+                           for k in store.order()])
+            elif (m := re.fullmatch(r"/api/episode/(\S+)", path)) and self.known(m.group(1)):
+                self.json(store.state(m.group(1)))
+            elif (m := re.fullmatch(r"/proxy/(\S+)\.mp4", path)) and self.known(m.group(1)):
+                proxy = store.proxy_dir / f"{m.group(1)}.mp4"
+                self.video(proxy) if proxy.exists() else self.json(dict(error="no proxy"), 404)
+            elif not path.startswith(("/api/", "/proxy/")):
+                self.json(dict(error="not found"), 404)
+
+        def do_POST(self):
+            m = re.fullmatch(r"/api/episode/(\S+)", unquote(self.path))
+            if not m or not self.known(m.group(1)):
+                return
+            episode = m.group(1)
+            payload = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            events = payload.get("events") or {}
+            entry = dict(episode=episode, reviewed=bool(payload.get("reviewed")),
+                         excluded=bool(payload.get("excluded")),
+                         frames=int(store.rows[episode]["frames"]), note="",
+                         events={k: None if events.get(k) is None else int(events[k])
+                                 for k in EVENTS},
+                         marks=[[int(f), str(s)] for f, s in payload["marks"]])
+            if problems := validate(entry):
+                return self.json(dict(ok=False, error=problems[0]), 400)
+            store.write(entry)
+            print(f"[save] {episode}  {len(entry['marks'])} marks"
+                  f"{'  excluded' if entry['excluded'] else ''}"
+                  f"{'  reviewed' if entry['reviewed'] else ''}", flush=True)
+            self.json(dict(ok=True))
+
+    return Handler
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--root", type=Path, required=True)
+    p.add_argument("--labels", type=Path, required=True)
+    p.add_argument("--manual", type=Path, required=True)
+    p.add_argument("--proxy-dir", type=Path, default=Path("results/proxy"))
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--jobs", type=int, default=12)
+    p.add_argument("--all", action="store_true",
+                   help="build proxies for every episode, not just the manual file's")
+    a = p.parse_args()
+
+    store = Store(a)
+    episodes = store.order() if a.all else [e["episode"] for e in store.entries()]
+    todo = [e for e in episodes if e in store.rows]
+    # Serve first, transcode behind it: the marks are editable before the
+    # picture is, and the page picks each clip up as it lands.
+    threading.Thread(target=prepare, args=(a.root, a.proxy_dir, todo, a.jobs),
+                     daemon=True).start()
+
+    print(f"{len(store.rows)} episodes, {len(store.entries())} in {a.manual}")
+    print(f"-> http://{a.host}:{a.port}    every edit saves itself")
+    try:
+        ThreadingHTTPServer((a.host, a.port), handler(store)).serve_forever()
+    except KeyboardInterrupt:
+        print()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
