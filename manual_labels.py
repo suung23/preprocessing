@@ -21,11 +21,11 @@ never moving backwards along ORDER.
             boundary by boundary
     tune    grid-search the thresholds against the manual labels
 
-    python3 scripts/manual_labels.py seed  --labels ...v3.jsonl --out ...manual.json -n 12
-    python3 scripts/manual_labels.py check --manual ...manual.json
-    python3 scripts/manual_labels.py score --root ... --src ...v1.jsonl --manual ...
-    python3 scripts/manual_labels.py tune  --root ... --src ...v1.jsonl --manual ...
-    python3 scripts/manual_labels.py apply --labels ...v3.jsonl --manual ... --out ...v3m.jsonl
+    python3 manual_labels.py seed  --labels ...v3.jsonl --out ...manual.json -n 12
+    python3 manual_labels.py check --manual ...manual.json
+    python3 manual_labels.py score --root ... --src ...v1.jsonl --manual ...
+    python3 manual_labels.py tune  --root ... --src ...v1.jsonl --manual ...
+    python3 manual_labels.py apply --labels ...v3.jsonl --manual ... --out ...v3m.jsonl
 """
 
 from __future__ import annotations

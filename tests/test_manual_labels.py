@@ -8,7 +8,7 @@ import sys
 import numpy as np
 
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from label_steps_v3 import one_way, runs  # noqa: E402
 from label_steps_v3 import EVENTS  # noqa: E402

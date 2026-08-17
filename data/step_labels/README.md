@@ -21,7 +21,7 @@ each — rather than phases of their own.
         cut_approach       cutter coming in          (right jaw starts opening)
         post_cut_retract   backing out after the cut
 
-    events, one frame each, null when not in the clip
+    events, one frame each — each IS the frame its phase begins on
 
         grasp_open     the left jaw starts opening
         grasp_close    the left jaw starts closing on tissue
@@ -94,30 +94,40 @@ Motion is the 3-D speed of `rcm_position`, box-smoothed over 0.25 s and read
 through a Schmitt trigger (on above 5 mm/s, off below 3; the noise floor is
 ~2 mm/s) with a 0.15 s debounce.
 
-Produced by `scripts/label_steps_v3.py`, which is the only implementation —
+Produced by `label_steps_v3.py`, which is the only implementation —
 a second one under `src/rosota_preprocess/channel_events.py` was folded into it
 and removed. Hand corrections go through
-`scripts/label_ui.py` (a local web UI) or `scripts/manual_labels.py` (CLI),
+`label_ui.py` (a local web UI) or `manual_labels.py` (CLI),
 both writing `260712_manual.json` under the same one-way rule.
 
 ## Coverage
 
     phase              seconds   share   episodes
-    cut_approach          1823   41.3 %       464
-    lift                   963   21.8 %       527
+    cut_approach          1813   41.1 %       462
+    lift                   909   20.6 %       527
     grasp_approach         852   19.3 %       537
     preparing              492   11.1 %       545
-    post_cut_retract       286    6.5 %       463
+    post_cut_retract       350    7.9 %       525
 
-    event            episodes
-    grasp_close           543
-    cut                   463
-    grasp_open            277
+    event            episodes   missing
+    grasp_open            537        27
+    grasp_close           527        37
+    cut                   525        39
 
-`grasp_open` is missing where the clip was already recording with the jaw open —
-the opening happened before the first frame.
-Those episodes still get `grasp_approach` from frame 0; inventing an event
-frame that was never filmed would be worse than reporting none.
+An event and its phase boundary are the same number, read from the same place:
+`grasp_open` IS the frame `grasp_approach` begins on, `grasp_close` IS the frame
+`lift` begins on, `cut` IS the frame `post_cut_retract` begins on. They cannot
+disagree. Where an event is missing its phase is missing too, and it breaks down:
+
+    event          missing   no MCU file   not in the channel   missed
+    grasp_open          27            14                    8        5
+    grasp_close         37            14                   18        5
+    cut                 39            30                    1        8
+
+30 episodes have no MCU recording for one of the two boards, so they can carry no
+events at all. The rest is a jaw that never opens or closes in the clip, and a
+residue of 5 to 8 per event where the reviewer found the moment and the rule did
+not.
 
 12 505 frames (2.6 % of the total) fall outside the MCU log; `uncovered_frames`
 records the count per episode.

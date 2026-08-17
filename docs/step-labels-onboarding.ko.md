@@ -179,7 +179,7 @@ MCU h5 안에 들어 있는 채널:
 ```bash
 cd ~/rosota-preprocessing
 
-python3 scripts/label_steps_v3.py \
+python3 label_steps_v3.py \
   --root $ROOT \
   --src  data/step_labels/260712_step_labels.jsonl \
   --out  data/step_labels/260712_step_labels_v3.jsonl
@@ -196,17 +196,35 @@ v1이 찾아둔 grasp 시각(되짚어 올라갈 기준점). 라벨 자체는 �
 564 episodes -> data/step_labels/260712_step_labels_v3.jsonl
 
 phase               seconds   share  episodes
-cut_approach           1823   41.3%       464
-lift                    963   21.8%       527
+cut_approach           1813   41.1%       462
+lift                    909   20.6%       527
 grasp_approach          852   19.3%       537
 preparing               492   11.1%       545
-post_cut_retract        286    6.5%       463
+post_cut_retract        350    7.9%       525
 
-event               episodes
-grasp_close              543
-cut                      463
-grasp_open               277
+event               episodes  missing
+grasp_open               537       27
+grasp_close              527       37
+cut                      525       39
+
+30 episode(s) have no MCU file for one of the boards, so they can carry no events at all
 ```
+
+**이벤트와 경계는 같은 숫자입니다.** `grasp_open`은 `grasp_approach`가 시작하는
+프레임 그 자체이고, `grasp_close`는 `lift`의, `cut`은 `post_cut_retract`의
+시작 프레임입니다. 같은 곳에서 읽어오므로 어긋날 수 없습니다.
+
+이벤트가 비어 있으면 그 phase도 없다는 뜻이고, 내역은 이렇습니다.
+
+| 이벤트 | 결측 | MCU 파일 없음 | 채널에 그 동작이 없음 | 검출 실패 |
+| --- | --- | --- | --- | --- |
+| `grasp_open` | 27 | 14 | 8 | 5 |
+| `grasp_close` | 37 | 14 | 18 | 5 |
+| `cut` | 39 | 30 | 1 | 8 |
+
+MCU 녹화가 없는 30개는 채널이 아예 없어서 이벤트를 만들 수 없습니다. 나머지는
+클립 안에서 턱이 열리거나 닫히지 않는 경우이고, 이벤트별 5~8개가 **사람은 찾았는데
+규칙이 놓친** 잔여분입니다 — UI에서 그것들만 손으로 찍으시면 됩니다.
 
 네 경계 전부가 **두 grip 채널만으로** 나옵니다. 각각은 이미 움직이고 있는 턱의
 임계값 통과 지점이고, 약간의 리드(사람은 동작이 *시작될 때* 찍습니다)가 붙습니다.
@@ -244,7 +262,7 @@ cut_approach | post_cut_retract   오른쪽 턱이 닫히기 시작 (= cut)
 ### 서버 띄우기
 
 ```bash
-python3 scripts/label_ui.py \
+python3 label_ui.py \
   --root   $ROOT \
   --labels data/step_labels/260712_step_labels_v3.jsonl \
   --manual data/step_labels/260712_manual.json \
@@ -332,16 +350,16 @@ ssh -L 8765:127.0.0.1:8765 <계정>@<서버>
 
 ```bash
 # 파일이 규칙(프레임 증가, 어휘, 단방향 순서)을 지키는지
-python3 scripts/manual_labels.py check --manual data/step_labels/260712_manual.json
+python3 manual_labels.py check --manual data/step_labels/260712_manual.json
 
 # 자동 라벨이 내 검토분과 어디서 어긋나는지, 경계별 오차
-python3 scripts/manual_labels.py score \
+python3 manual_labels.py score \
   --root $ROOT \
   --src  data/step_labels/260712_step_labels.jsonl \
   --manual data/step_labels/260712_manual.json
 
 # 임계값들을 내 검토분에 맞춰 격자 탐색
-python3 scripts/manual_labels.py tune \
+python3 manual_labels.py tune \
   --root $ROOT \
   --src  data/step_labels/260712_step_labels.jsonl \
   --manual data/step_labels/260712_manual.json
@@ -373,7 +391,7 @@ lift                  +0.00 +- 0.09     7   on time
 조절 가능한 값은 `--help`에 다 있습니다.
 
 ```bash
-python3 scripts/label_steps_v3.py --help
+python3 label_steps_v3.py --help
 ```
 
 자주 만지는 것:
@@ -390,7 +408,7 @@ python3 scripts/label_steps_v3.py --help
 ## 7. 최종 파일 만들기
 
 ```bash
-python3 scripts/manual_labels.py apply \
+python3 manual_labels.py apply \
   --labels data/step_labels/260712_step_labels_v3.jsonl \
   --manual data/step_labels/260712_manual.json \
   --out    data/step_labels/260712_step_labels_final.jsonl
@@ -441,7 +459,7 @@ pgrep -c -x ffmpeg
 찍히면 서버 문제입니다.
 
 ```bash
-python3 scripts/label_ui.py ... --access-log
+python3 label_ui.py ... --access-log
 ```
 
 ### 프록시가 깨진 것 같다
@@ -464,7 +482,7 @@ ffprobe -v error -count_frames -select_streams v:0 \
 지우려면 `--force`를 명시해야 합니다.
 
 ```bash
-python3 scripts/manual_labels.py seed \
+python3 manual_labels.py seed \
   --labels data/step_labels/260712_step_labels_v3.jsonl \
   --out    data/step_labels/260712_manual.json --fresh -n 12
 # keeping 7 reviewed/excluded episode(s) that --fresh would have dropped: ...
@@ -493,10 +511,10 @@ pytest tests/ -q
 
 | 파일 | 하는 일 |
 | --- | --- |
-| `scripts/label_steps_v3.py` | 채널에서 라벨 자동 생성. 영상 불필요. **유일한 구현입니다** |
-| `scripts/label_ui.py` | 브라우저 UI. 경계·이벤트를 손으로 수정, 자동 저장 |
-| `scripts/manual_labels.py` | `seed` / `check` / `score` / `tune` / `apply` |
-| `scripts/visualize_step_labels.py` | 라벨을 영상에 얹어 mp4로 렌더 (검토용 영상) |
+| `label_steps_v3.py` | 채널에서 라벨 자동 생성. 영상 불필요. **유일한 구현입니다** |
+| `label_ui.py` | 브라우저 UI. 경계·이벤트를 손으로 수정, 자동 저장 |
+| `manual_labels.py` | `seed` / `check` / `score` / `tune` / `apply` |
+| `visualize_step_labels.py` | 라벨을 영상에 얹어 mp4로 렌더 (검토용 영상) |
 | `data/step_labels/README.md` | 라벨의 정의, 근거, 신뢰도, 알려진 한계 |
 
 `label_steps_v3.py`와 `manual_labels.py`, `label_ui.py`는 **같은 `ORDER`와

@@ -1,18 +1,75 @@
 # rosota-preprocess
 
-Recorded surgical teleoperation in, a training-ready dataset out — with the
-contracts written down so that the next stage can refuse to run on something it
-does not understand.
+**Preprocessing v1.0** — recorded surgical teleoperation in, a training-ready
+dataset out, with the contracts written down so the next stage can refuse to run
+on something it does not understand.
 
-This repository holds only preprocessing. It does not train, evaluate, deploy,
-or talk to a simulator. Its output is a dataset plus a set of machine-checkable
+This repository holds only preprocessing. It does not train, evaluate, deploy or
+talk to a simulator. Its output is a dataset plus a set of machine-checkable
 claims about that dataset; what consumes them is not its concern.
 
+## Run these
+
+The four files at the top of the tree are the step-label pipeline. They need
+`numpy` and `h5py`; the UI also needs `ffmpeg`. Nothing else.
+
+```bash
+export ROOT=/data4/.../surgilogger_collected_data_260712_appendectomy_exvivo
+
+# 1. derive the labels from the instrument channels  (30 s, no video needed)
+python3 label_steps_v3.py --root $ROOT \
+    --src data/step_labels/260712_step_labels.jsonl \
+    --out data/step_labels/260712_step_labels_v3.jsonl
+
+# 2. review them by eye and fix what is wrong  -> http://127.0.0.1:8765
+python3 label_ui.py --root $ROOT \
+    --labels data/step_labels/260712_step_labels_v3.jsonl \
+    --manual data/step_labels/260712_manual.json --all
+
+# 3. see how the derivation scores against what you reviewed
+python3 manual_labels.py score --root $ROOT \
+    --src data/step_labels/260712_step_labels.jsonl \
+    --manual data/step_labels/260712_manual.json
+
+# 4. merge the two into the file downstream reads
+python3 manual_labels.py apply \
+    --labels data/step_labels/260712_step_labels_v3.jsonl \
+    --manual data/step_labels/260712_manual.json \
+    --out    data/step_labels/260712_step_labels_final.jsonl
+```
+
+| file | what it does |
+| --- | --- |
+| [`label_steps_v3.py`](label_steps_v3.py) | derives every phase boundary from the two grip channels and the cutter's insertion depth |
+| [`label_ui.py`](label_ui.py) | local browser UI: drag boundaries and event pins, auto-saving |
+| [`manual_labels.py`](manual_labels.py) | `seed` · `check` · `score` · `tune` · `apply` |
+| [`visualize_step_labels.py`](visualize_step_labels.py) | renders labels over the video as an mp4 |
+
 > **처음 오신 분은 [docs/step-labels-onboarding.ko.md](docs/step-labels-onboarding.ko.md)
-> 부터 보세요.** 260712 세션의 수술 단계 라벨을 만들고 손으로 고치는 전 과정을,
-> 데이터가 하나도 없는 컴퓨터를 가정해 한국어로 적어두었습니다 — NAS에서 무엇을
-> 얼마나 받아야 하는지, `data/step_labels/`를 어떻게 갱신하는지, 브라우저 검토
-> UI를 어떻게 띄우는지까지.
+> 부터 보세요.** 데이터가 하나도 없는 컴퓨터를 가정해 전 과정을 한국어로 적어
+> 두었습니다 — NAS에서 무엇을 얼마나 받아야 하는지, `data/step_labels/`를 어떻게
+> 갱신하는지, 검토 UI를 어떻게 띄우는지까지.
+
+## What v1.0 ships
+
+`data/step_labels/260712_step_labels_final.jsonl` — 552 episodes of the 260712
+ex-vivo rabbit session, five phases and three event frames each, on the
+endoscope's own 60 fps timeline.
+
+    preparing → grasp_approach → lift → cut_approach → post_cut_retract
+                    ↑                ↑             ↑            ↑
+               grasp_open      grasp_close    (cutter opens)   cut
+
+Every boundary is read off an instrument channel, never guessed, and each of the
+three events IS the frame its phase begins on, taken from the same place, so the
+two can never disagree. The labels can only advance along that order — zero
+backwards transitions in 564 episodes.
+198 of them were reviewed frame by frame by hand; the derivation is fitted on
+half of those and scored on the other half, agreeing with the reviewer on a
+median 87.6 % of frames per episode on the half it never saw.
+
+`data/step_labels/README.md` carries the per-boundary error table, what is
+reliable, and what is not. Read it before training on this.
 
 ## Why it is a separate thing
 
@@ -52,13 +109,14 @@ controller-native deltas, retimed to the rig's own envelope
 
 Stages 2–4 read parquet directly. Only stage 1 needs LeRobot installed.
 
-### VLA step-label compatibility pipeline
+### `scripts/label_vla_steps.py` — the v1 labeller, kept for provenance
 
-`scripts/label_vla_steps.py` preserves the rule-based preprocessing used by the
-VLA repository for the 260712 ex-vivo rabbit session. It is intentionally kept
-separate from the monotone language-phase pipeline above: it emits frame-level
-9-step labels from the raw 60 fps Blackmagic timeline, not a rewritten LeRobot
-dataset.
+This is the original rule-based pass, and it is retained for one reason: it
+produced `data/step_labels/260712_step_labels.jsonl`, which the current
+derivation still reads for each episode's frame count and timing. Run it when a
+new session arrives; do not train on its labels. Its nine-step taxonomy and its
+`dist`-based motion test were both replaced — see *What changed* in
+`data/step_labels/README.md` for the measurements that retired them.
 
 Inputs per episode are the Blackmagic endoscope `.mp4` plus its `.h5` time
 anchor, and the MCU board-4 (left gripper) and board-5 (right cutter) `.h5`

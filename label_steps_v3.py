@@ -48,7 +48,7 @@ v3 changes three things and nothing else:
 `lift_interval_t` still records the stretch the hand is genuinely moving after
 the grasp, for anyone who wants the raising separated from the holding.
 
-    python3 scripts/label_steps_v3.py \
+    python3 label_steps_v3.py \
         --root /data4/.../surgilogger_collected_data_260712_appendectomy_exvivo \
         --src  data/step_labels/260712_step_labels.jsonl \
         --out  data/step_labels/260712_step_labels_v3.jsonl
@@ -74,6 +74,12 @@ ORDER = ("preparing", "grasp_approach", "lift", "cut_approach", "post_cut_retrac
 RANK = {step: i for i, step in enumerate(ORDER)}
 
 EVENTS = ("grasp_open", "grasp_close", "cut")
+
+# Each event IS the frame a phase begins on. One table, so the labeller, the CLI
+# and the UI cannot drift apart on which boundary an event names.
+EVENT_BOUNDARY = {"grasp_open": "grasp_approach",
+                  "grasp_close": "lift",
+                  "cut": "post_cut_retract"}
 
 # v1/v2 named these differently and made four of them phases.
 RENAMED = {"idle": "preparing", "reposition": "preparing",
@@ -415,11 +421,18 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
                          if have_left else (None, None))
     cut_from = (cutter_opens(right, tg, a.cutter_open_gain, a.cutter_smooth_s)
                 if right is not None and tg is not None else None)
+    # The cut is searched from the GRASP, not from the cutter's opening. Tying it
+    # to that opening cost 34 of the reviewed cuts outright: where the cutter's
+    # grip never rises the 10 points `cutter_opens` wants -- on 112042 the whole
+    # channel spans 32 to 46 -- there was no `cut_approach` to search after, so
+    # the cut vanished with it even though the insertion advance is plain.
     tc = None
-    if right is not None and cut_from is not None and a.cut == "derive":
-        tc = cut_deepest(right, cut_from, a.cut_lead_s, a.cutter_smooth_s)
-        if tc is not None and tc <= cut_from:
+    if right is not None and tg is not None and a.cut == "derive":
+        tc = cut_deepest(right, tg, a.cut_lead_s, a.cutter_smooth_s)
+        if tc is not None and tc <= tg:
             tc = None
+    if tc is not None and cut_from is not None and cut_from >= tc:
+        cut_from = None                   # the opening is not before the cut
 
 
     labels = np.full(n, "preparing", object)
@@ -456,10 +469,22 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
         else:
             labels = monotone
 
-    to_frame = lambda t: None if t is None else int(np.searchsorted(times, t))
-    marks["events"] = dict(grasp_open=to_frame(t_open), grasp_close=to_frame(tg),
-                           cut=to_frame(tc))
-    marks["event_t"] = dict(grasp_open=t_open, grasp_close=tg, cut=tc)
+    # An event IS a phase boundary, so it is read back off the labels rather
+    # than reported alongside them. Detection times can be clipped by the one-way
+    # pass, or land outside the clip, or -- as when the jaw was already open at
+    # the first frame -- be missing while the boundary they define is plainly
+    # there. Any of those left an episode with a `grasp_approach` and no
+    # `grasp_open`. Taking both from the same place makes that impossible: if the
+    # phase is in the episode, so is its event, on the same frame.
+    starts = {}
+    for i, step in enumerate(labels):
+        if step not in starts:
+            starts[step] = i
+    marks["events"] = {name: starts.get(phase)
+                       for name, phase in EVENT_BOUNDARY.items()}
+    marks["event_t"] = {name: None if f is None else float(times[f])
+                        for name, f in marks["events"].items()}
+    marks["detected_t"] = dict(grasp_open=t_open, grasp_close=tg, cut=tc)
     marks["grasp_stuck_t"] = stuck          # where the jaw finished closing
 
     covered = left is not None and len(left["t"]) >= 5
@@ -527,11 +552,12 @@ def main() -> int:
     a = build_parser().parse_args()
 
     out, seconds, episodes, found = [], Counter(), Counter(), Counter()
-    lifted = uncovered = 0
+    lifted = uncovered = boardless = 0
     for line in a.src.read_text().splitlines():
         row = json.loads(line)
         left = read_board(a.root, "4_left_gripper", row["episode"])
         right = read_board(a.root, "5_right_cutter", row["episode"])
+        boardless += left is None or right is None
         labels, marks = label_episode(row, left, right, a)
         row["steps"] = runs(labels, np.linspace(row["steps"][0]["t0"],
                                                 row["steps"][-1]["t1"],
@@ -580,9 +606,12 @@ def main() -> int:
     print(f"{'phase':<18}{'seconds':>9}{'share':>8}{'episodes':>10}")
     for step, secs in seconds.most_common():
         print(f"{step:<18}{secs:>9.0f}{100 * secs / total:>7.1f}%{episodes[step]:>10}")
-    print(f"\n{'event':<18}{'episodes':>10}")
+    print(f"\n{'event':<18}{'episodes':>10}{'missing':>9}")
     for name in EVENTS:
-        print(f"{name:<18}{found[name]:>10}")
+        print(f"{name:<18}{found[name]:>10}{len(out) - found[name]:>9}")
+    if boardless:
+        print(f"\n{boardless} episode(s) have no MCU file for one of the boards, so "
+              f"they can carry no events at all")
     return 0
 
 

@@ -17,7 +17,7 @@ import sys
 import pytest
 
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import label_ui  # noqa: E402
 

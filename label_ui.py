@@ -14,7 +14,7 @@ keeps the frame count identical (`-vsync 0`), so a proxy frame IS the frame the
 labels index, and the page maps time to frame through the proxy's own duration
 rather than a nominal fps.
 
-    python3 scripts/label_ui.py --root ~/Datasets/...260712... \
+    python3 label_ui.py --root ~/Datasets/...260712... \
         --labels data/step_labels/260712_step_labels_v3.jsonl \
         --manual data/step_labels/260712_manual.json
 

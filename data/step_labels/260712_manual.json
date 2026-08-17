@@ -3051,5 +3051,18 @@
     [  223, "cut_approach"],
     [  363, "post_cut_retract"]
     ]
+  },
+  {
+    "episode": "20260712_122122",
+    "reviewed": true,
+    "excluded": false,
+    "frames": 568,
+    "note": "",
+    "events": {"grasp_open": 0, "grasp_close": 218, "cut": null},
+    "marks": [
+    [    0, "grasp_approach"],
+    [  218, "lift"],
+    [  343, "cut_approach"]
+    ]
   }
 ]
