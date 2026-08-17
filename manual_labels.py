@@ -15,7 +15,9 @@ never moving backwards along ORDER.
     seed    write a starter file, pre-filled with the derived boundaries so
             there is nothing to type from scratch, and optionally render the
             review video for each episode
-    check   validate a hand-edited file (frames, vocabulary, one-way order)
+    check   validate a hand-edited file (frames, vocabulary, one-way order, and
+            that every event sits on the phase boundary it names)
+    sync-events  put any event that has drifted back onto its boundary
     apply   overwrite the derived labels with the reviewed manual ones
     score   report where the derived labels sit against the manual ones,
             boundary by boundary
@@ -42,7 +44,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from label_steps_v3 import (                                             # noqa: E402
-    EVENTS, ORDER, RANK, label_episode, read_board, runs, tuning_defaults,
+    EVENTS, EVENT_BOUNDARY, ORDER, RANK, label_episode, read_board, runs,
+    tuning_defaults,
 )
 
 DEFAULTS = tuning_defaults()          # read off the labeller's own parser
@@ -126,6 +129,18 @@ def validate(entry: dict) -> list[str]:
     for (a_name, a_f), (b_name, b_f) in zip(seen, seen[1:]):
         if b_f < a_f:                   # instants run one way too
             problems.append(f"{a_name} at {a_f} comes after {b_name} at {b_f}")
+
+    # An event IS the frame its phase begins on. The UI keeps the two in step,
+    # but entries written before it did can disagree, and a disagreement is not
+    # something to pick a side of silently: 112542 has grasp_open at 63 and
+    # grasp_approach starting at 350, and only the reviewer knows which they meant.
+    starts = {step: f for f, step in reversed(marks)}
+    for name, phase in EVENT_BOUNDARY.items():
+        at, start = events.get(name), starts.get(phase)
+        if at != start:
+            problems.append(
+                f"{name} is {at} but {phase} begins at {start}; they are the same "
+                f"frame — move either in the UI and the other follows")
     return problems
 
 
@@ -191,6 +206,41 @@ def cmd_seed(a: argparse.Namespace) -> int:
                             "--root", str(a.root), "--labels", str(a.labels),
                             "--episode", e["episode"], "--out", str(out)], check=True)
             print(f"  {out}")
+    return 0
+
+
+def cmd_sync_events(a: argparse.Namespace) -> int:
+    """Make each event and its phase boundary the same frame again.
+
+    Entries written before the UI bound the two can disagree. Neither side is
+    invented here: whichever exists is kept, and where both exist and differ the
+    MARK wins, because the marks are what the label array is built from and the
+    event is only a name for one of their frames.
+    """
+    entries = load_manual(a.manual)
+    changed = []
+    for entry in entries:
+        if entry.get("excluded"):
+            continue
+        starts = {step: f for f, step in reversed(entry["marks"])}
+        events = entry.setdefault("events", {})
+        for name, phase in EVENT_BOUNDARY.items():
+            at, start = events.get(name), starts.get(phase)
+            if at == start:
+                continue
+            if start is not None:                     # the phase decides
+                events[name] = start
+                changed.append((entry["episode"], name, at, start, "event moved"))
+            else:                                     # no phase: create it
+                entry["marks"] = sorted(entry["marks"] + [[at, phase]])
+                changed.append((entry["episode"], name, at, at, "boundary added"))
+    if not changed:
+        print("every event already sits on its own boundary")
+        return 0
+    for episode, name, was, now, how in changed:
+        print(f"  {episode}  {name} {was} -> {now}   ({how})")
+    dump_manual(entries, a.manual)
+    print(f"{len(changed)} reconciled -> {a.manual}")
     return 0
 
 
@@ -334,6 +384,11 @@ def main() -> int:
     c = sub.add_parser("check", help="validate a hand-edited manual file")
     c.add_argument("--manual", type=Path, required=True)
     c.set_defaults(fn=cmd_check)
+
+    sy = sub.add_parser("sync-events",
+                        help="put every event back on its own phase boundary")
+    sy.add_argument("--manual", type=Path, required=True)
+    sy.set_defaults(fn=cmd_sync_events)
 
     ap = sub.add_parser("apply", help="merge reviewed manual labels over derived ones")
     ap.add_argument("--labels", type=Path, required=True)
