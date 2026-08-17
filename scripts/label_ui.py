@@ -146,7 +146,8 @@ async function load(name){
   S = await (await fetch('/api/episode/' + ep)).json();
   $('#exclude').textContent = S.excluded ? 'excluded — restore' : 'exclude episode';
   if (S.ready) { video.src = '/proxy/' + ep + '.mp4'; say(''); }
-  else { video.removeAttribute('src'); say('building this clip…'); waitForProxy(name); }
+  else { video.removeAttribute('src'); video.load();   // else the last frame stays up
+         say('building this clip… (about a minute, once)'); waitForProxy(name); }
   draw();
 }
 
@@ -413,6 +414,33 @@ class Store:
     def __init__(self, a: argparse.Namespace):
         self.root, self.manual_path, self.proxy_dir = a.root, a.manual, a.proxy_dir
         self.rows = load_rows(a.labels)
+        self.pending: set[str] = set()
+        self.lock = threading.Lock()
+        self.pool = ThreadPoolExecutor(max_workers=max(1, a.jobs // 2))
+
+    def want_proxy(self, episode: str) -> bool:
+        """True if the clip is ready; otherwise start building it.
+
+        Opening an episode is the request to transcode it. Without this only
+        the episodes named in the manual file were ever built, and every other
+        one sat polling a proxy that nobody had queued.
+        """
+        if (self.proxy_dir / f"{episode}.mp4").exists():
+            return True
+        with self.lock:
+            if episode in self.pending:
+                return False
+            self.pending.add(episode)
+        self.pool.submit(self._build, episode)
+        return False
+
+    def _build(self, episode: str) -> None:
+        try:
+            ok = build_proxy(self.root, self.proxy_dir, episode)
+            print(f"[proxy] {episode} {'ok' if ok else 'FAILED'}", flush=True)
+        finally:
+            with self.lock:
+                self.pending.discard(episode)
 
     def entries(self) -> list[dict]:
         return load_manual(self.manual_path) if self.manual_path.exists() else []
@@ -462,7 +490,7 @@ class Store:
                     reviewed=bool(entry.get("reviewed")),
                     excluded=bool(entry.get("excluded")),
                     derived=marks_of(row), derived_events=events_of(row),
-                    ready=(self.proxy_dir / f"{episode}.mp4").exists())
+                    ready=self.want_proxy(episode))
 
 
 def handler(store: Store):

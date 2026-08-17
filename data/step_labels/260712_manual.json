@@ -107,7 +107,7 @@
   },
   {
     "episode": "20260712_152340",
-    "reviewed": false,
+    "reviewed": true,
     "excluded": false,
     "frames": 372,
     "note": "",
@@ -138,7 +138,7 @@
   {
     "episode": "20260712_151427",
     "reviewed": false,
-    "excluded": false,
+    "excluded": true,
     "frames": 4187,
     "note": "",
     "events": {"grasp_open": 3, "grasp_close": 118, "cut": 1550},
@@ -153,7 +153,7 @@
   {
     "episode": "20260712_104629",
     "reviewed": false,
-    "excluded": false,
+    "excluded": true,
     "frames": 842,
     "note": "",
     "events": {"grasp_open": null, "grasp_close": null, "cut": null},
@@ -167,9 +167,29 @@
     "excluded": false,
     "frames": 302,
     "note": "",
-    "events": {"grasp_open": null, "grasp_close": null, "cut": null},
+    "events": {"grasp_open": 17, "grasp_close": 73, "cut": 276},
     "marks": [
-    [    0, "preparing"]
+    [    0, "preparing"],
+    [   17, "grasp_approach"],
+    [   73, "lift"],
+    [  114, "cut_approach"],
+    [  276, "post_cut_retract"]
+    ]
+  },
+  {
+    "episode": "20260712_104527",
+    "reviewed": true,
+    "excluded": false,
+    "frames": 2983,
+    "note": "",
+    "events": {"grasp_open": 144, "grasp_close": 1362, "cut": null},
+    "marks": [
+    [    0, "preparing"],
+    [  144, "grasp_approach"],
+    [  767, "grasp_approach"],
+    [  768, "grasp_approach"],
+    [ 1068, "grasp_approach"],
+    [ 1362, "lift"]
     ]
   }
 ]
