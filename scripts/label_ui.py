@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -375,6 +376,17 @@ def render_page() -> str:
                 .replace("__EVENT_COLORS__", json.dumps(EVENT_COLORS)))
 
 
+def playable(path: Path) -> bool:
+    """Does this file decode? A half-written proxy must never be promoted."""
+    done = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                           "-show_entries", "format=duration", "-of",
+                           "csv=p=0", str(path)], capture_output=True, text=True)
+    try:
+        return done.returncode == 0 and float(done.stdout.strip()) > 0
+    except ValueError:
+        return False
+
+
 def build_proxy(root: Path, proxy_dir: Path, episode: str) -> bool:
     out = proxy_dir / f"{episode}.mp4"
     if out.exists():
@@ -382,7 +394,11 @@ def build_proxy(root: Path, proxy_dir: Path, episode: str) -> bool:
     source = root / "Blackmagic" / f"episode_hyperdeck_{episode}.mp4"
     if not source.exists():
         return False
-    tmp = out.with_suffix(".part.mp4")
+    # A temp path unique to this attempt. Two builders once shared
+    # <episode>.part.mp4 and raced: one renamed it away, the other wrote its
+    # trailer into nothing, and a truncated file was left in place that no
+    # browser would play.
+    tmp = proxy_dir / f".{episode}.{os.getpid()}.{threading.get_ident()}.mp4"
     # -vsync 0 keeps the frame count identical to the source, which is what
     # makes a proxy frame index the same picture the labels do.
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-an",
@@ -391,23 +407,11 @@ def build_proxy(root: Path, proxy_dir: Path, episode: str) -> bool:
                     "-movflags", "+faststart", str(tmp)], check=False)
     if not tmp.exists():
         return False
-    tmp.rename(out)
+    if not playable(tmp):
+        tmp.unlink(missing_ok=True)
+        return False
+    tmp.replace(out)
     return True
-
-
-def prepare(root: Path, proxy_dir: Path, episodes: list[str], jobs: int) -> None:
-    proxy_dir.mkdir(parents=True, exist_ok=True)
-    todo = [e for e in episodes if not (proxy_dir / f"{e}.mp4").exists()]
-    if not todo:
-        return
-    print(f"building {len(todo)} proxy clip(s) {jobs} at a time "
-          f"(~70 s each, once; cached in {proxy_dir})", flush=True)
-    done = 0
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        for episode, ok in zip(todo, pool.map(
-                lambda e: build_proxy(root, proxy_dir, e), todo)):
-            done += 1
-            print(f"  [{done}/{len(todo)}] {episode} {'ok' if ok else 'FAILED'}", flush=True)
 
 
 class Store:
@@ -603,11 +607,14 @@ def main() -> int:
 
     store = Store(a)
     episodes = store.order() if a.all else [e["episode"] for e in store.entries()]
-    todo = [e for e in episodes if e in store.rows]
     # Serve first, transcode behind it: the marks are editable before the
-    # picture is, and the page picks each clip up as it lands.
-    threading.Thread(target=prepare, args=(a.root, a.proxy_dir, todo, a.jobs),
-                     daemon=True).start()
+    # picture is, and the page picks each clip up as it lands. Everything goes
+    # through one queue -- warm-up and on-demand alike -- so no episode is ever
+    # built twice at once.
+    waiting = [e for e in episodes if e in store.rows and not store.want_proxy(e)]
+    if waiting:
+        print(f"building {len(waiting)} proxy clip(s) behind the server "
+              f"(cached in {a.proxy_dir})")
 
     print(f"{len(store.rows)} episodes, {len(store.entries())} in {a.manual}")
     print(f"-> http://{a.host}:{a.port}    every edit saves itself")
