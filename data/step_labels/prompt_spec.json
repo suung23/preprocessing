@@ -1,0 +1,85 @@
+{
+  "action_semantics": {
+    "destination_phase_key": "phase_next",
+    "gripper": "controller_setpoint",
+    "otherwise": "source action unchanged",
+    "per_phase": {
+      "cut_approach": {
+        "left": 0.0,
+        "right": 100.0
+      },
+      "grasp_approach": {
+        "left": 100.0,
+        "right": 0.0
+      },
+      "lift": {
+        "left": 0.0,
+        "right": 0.0
+      },
+      "post_cut_retract": {
+        "left": 0.0,
+        "right": 100.0
+      },
+      "preparing": {
+        "left": null,
+        "right": 0.0
+      }
+    },
+    "pose": "source_next_state"
+  },
+  "episodes": 552,
+  "event_starts_phase": {
+    "cut": "post_cut_retract",
+    "grasp_close": "lift",
+    "grasp_open": "grasp_approach"
+  },
+  "events": [
+    "grasp_open",
+    "grasp_close",
+    "cut"
+  ],
+  "gripper": {
+    "hundred_is": "open",
+    "zero_is": "shut"
+  },
+  "measured_median_aperture": {
+    "cut_approach": {
+      "left": 15.0,
+      "right": 77.0
+    },
+    "grasp_approach": {
+      "left": 65.0,
+      "right": 0.0
+    },
+    "lift": {
+      "left": 14.5,
+      "right": 0.0
+    },
+    "post_cut_retract": {
+      "left": 15.0,
+      "right": 80.0
+    },
+    "preparing": {
+      "left": 11.0,
+      "right": 0.0
+    }
+  },
+  "one_way": "preparing < grasp_approach < lift < cut_approach < post_cut_retract",
+  "phases": [
+    "preparing",
+    "grasp_approach",
+    "lift",
+    "cut_approach",
+    "post_cut_retract"
+  ],
+  "prompts": [
+    "approach the appendix",
+    "close the jaws on the appendix",
+    "lift the appendix",
+    "advance the clipper to the appendix",
+    "withdraw the clipper"
+  ],
+  "sha256": "4253f8b1546a0cfa",
+  "source": "data/step_labels/260712_step_labels_final.jsonl",
+  "version": 1
+}
