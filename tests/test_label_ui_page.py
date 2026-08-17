@@ -91,6 +91,18 @@ reset();
 ok(pinAt(105, 1000) === 'grasp_open', 'pin found near its frame');
 ok(pinAt(300, 1000) === null, 'no pin claimed far from any event');
 
+// an event and its phase boundary are one thing
+reset();
+setEvent(EVENTS.indexOf('cut'), 800);
+ok(S.marks.some(m => m[0] === 800 && m[1] === 'post_cut_retract'),
+   'setting cut creates the boundary it is');
+reset();
+setEvent(EVENTS.indexOf('grasp_close'), 480);
+ok(S.marks.find(m => m[1] === 'lift')[0] === 480, 'moving an event moves its boundary');
+reset();
+bindEvent('lift', 470);
+ok(S.events.grasp_close === 470, 'moving a boundary moves its event');
+
 reset();
 toggleExcluded();
 ok(S.excluded === true, 'exclude toggles on');

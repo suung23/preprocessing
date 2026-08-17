@@ -18,20 +18,28 @@ each — rather than phases of their own.
         preparing          before the left jaw opens
         grasp_approach     jaw open, moving in       (grasp_open -> grasp_close)
         lift               specimen taken and held   (grasp_close onward)
-        cut_approach       cutter coming in          (last 65 % of
-                                                    grasp_close..cut)
+        cut_approach       cutter coming in          (right jaw starts opening)
         post_cut_retract   backing out after the cut
 
     events, one frame each, null when not in the clip
 
-        grasp_open     first sample of the rise that opens the left jaw
-        grasp_close    first sample of the fall that closes it on tissue
-        cut            the cutter's deepest advance, on its own insertion
-                       depth: it stops going in and comes back out
+        grasp_open     the left jaw starts opening
+        grasp_close    the left jaw starts closing on tissue
+        cut            placed by the reviewer, not derived
 
-An event is when the tool STARTS moving, not when it arrives. The v1 sticking
-close is only the anchor `grasp_close` walks back from, and is kept as
-`grasp_stuck_t`; the walk-back moves the event a median 0.41 s earlier.
+Every phase boundary is an instant of a jaw starting to move, and an event is
+when the tool STARTS moving, not when it arrives:
+
+    preparing | grasp_approach        left jaw starts OPENING
+    grasp_approach | lift             left jaw starts CLOSING
+    lift | cut_approach               right jaw starts OPENING
+    cut_approach | post_cut_retract   the cut
+
+The first three come off the grip channels. The cut is a judgement about
+tissue, which these channels do not record, so it is left blank for the
+reviewer to place; `--cut advance` puts back the old guess from the cutter's
+deepest advance. The v1 sticking close is only the anchor `grasp_close` walks
+back from and is kept as `grasp_stuck_t`.
 
 The specimen stays held once raised, so holding is not a phase of its own;
 `lift_interval_t` records the stretch that is genuinely still moving.
@@ -75,16 +83,19 @@ both writing `260712_manual.json` under the same one-way rule.
 ## Coverage
 
     phase              seconds   share   episodes
-    cut_approach          1540   34.9 %       440
+    cut_approach          1877   42.5 %       408
     preparing             1072   24.3 %       541
-    lift                  1027   23.3 %       470
+    lift                   835   18.9 %       452
     grasp_approach         631   14.3 %       458
-    post_cut_retract       145    3.3 %       194
+    post_cut_retract         -        -          0
 
     event            episodes
     grasp_close           470
-    cut                   440
     grasp_open            382
+    cut                     0   (reviewer-placed)
+
+`post_cut_retract` is empty in the derived file by construction: it begins at
+the cut, and the cut is not derived. It appears once episodes are reviewed.
 
 `grasp_open` is missing on 88 grasping episodes because the clip was already
 recording with the jaw open — the opening happened before the first frame.
@@ -107,24 +118,27 @@ MEASURED AGAINST HAND LABELS. Six episodes were reviewed frame by frame in the
 UI. The derived labels agree with them on 77 % of frames overall, and the two
 grasp events land exactly on four of the six:
 
-    episode   frames   agree    grasp_open   grasp_close   cut
-    112403       941     96 %            0             0   +31
-    112042       301     96 %            0             0   -11
-    155846       399     90 %            0             0   +14
-    122425      2086     86 %           -8           +12   -20
-    114142       737     82 %          -48           +11    +1
-    154802       305     82 %            0             0   +10
-    weighted    4769     88 %      (event errors in frames, 60 fps)
+    episode   frames   grasp_open   grasp_close   cut_approach start
+    112042       301            0             0    not found
+    154802       305            0             0            +1
+    155846       399            0             0          -138
+    120227       525          +96           -62           -58
+    114142       737          -48           +11           -57
+    112403       941            0             0           +33
+    122425      2086           -8           +12          -103
+                                    (errors in frames, 60 fps)
 
-Every event lands within half a second and the two grasp events are exact on
-four of the six. `cut_approach` is where the rest goes, and it is why the
-lead-in is proportional rather than a fixed number of seconds: the reviewer
-allows 2.3 s on a 5 s episode and 15.6 s on a 35 s one, but as a share of
-`grasp_close..cut` that is a steady 0.46–0.89, median 0.66. A fixed 3 s is
-closer in the median (28 frames against 36) but three times worse at its worst
-(758 against 253), and it leaves `lift` empty on episodes where the cut comes
-quickly. Six episodes is still a thin basis — review more and re-run
-`manual_labels.py score`.
+    boundary               mean |error|   median   worst
+    grasp_open                     22 f      0 f    96 f
+    grasp_close                    12 f      0 f    62 f
+    cut_approach start             65 f     58 f   138 f
+
+Both grasp boundaries are exact on four of the seven and inside 0.4 s on
+average. The cutter's opening is the weakest of the three: its grip sits around
+45–55 and wobbles across any fixed threshold, so the rise is taken on its own
+size instead (`--cutter-open-gain`), and on 112042 the whole channel spans only
+32–46 and no opening is found at all. Seven episodes is still a thin basis —
+review more and re-run `manual_labels.py score`.
 
 CHECK BY EYE. `cut` is a motion turning point, not a cutting action: the cutter
 advanced at least 12 mm (`--cut-advance-mm`) and then stopped going in. It

@@ -31,12 +31,17 @@ v3 changes three things and nothing else:
              the lift's own speed peak is at tg + 1.0 s, so v2 began the label
              after the acceleration it was supposed to be labelling.
 
-    events   an instant is when the tool STARTS moving, not when it arrives.
-             `grasp_open` and `grasp_close` are the first sample of the rise
-             and of the fall; the v1 sticking close is only the anchor to walk
-             back from, and is kept as `grasp_stuck_t`. `cut` is the cutter's
-             deepest advance, read off its own insertion depth, which fires
-             on 440 episodes where the old cutter-jaw test found 5.
+    events   an instant is when the tool STARTS moving, not when it arrives,
+             and every phase boundary is one of them:
+
+                 preparing | grasp_approach   left jaw starts OPENING
+                 grasp_approach | lift        left jaw starts CLOSING
+                 lift | cut_approach          right jaw starts OPENING
+                 cut_approach | post_cut_retract   the cut
+
+             The first three are read off the grip channels. The cut is a
+             judgement about tissue rather than a channel reading, so it is
+             left for the reviewer to place; pass --cut advance for a guess.
 
 `lift_interval_t` still records the stretch the hand is genuinely moving after
 the grasp, for anyone who wants the raising separated from the holding.
@@ -294,6 +299,37 @@ def grasp_close_event(board: dict, closed: float, open_: float, hold_s: float,
     return next((when for when, held in found if held >= need), None)
 
 
+def cutter_opens(right: dict, after: float, gain: float,
+                 smooth_s: float) -> float | None:
+    """When the cutter starts opening its jaw: `cut_approach` begins.
+
+    The same gesture as `grasp_open`, on the other board, but it cannot use the
+    same 55 % crossing: the cutter's grip sits around 45-55 and wobbles across
+    that line, which on 112403 alone produces nine spurious crossings, while on
+    112042 the whole channel spans 32-46 and never crosses at all. So a rise is
+    taken on its own size instead -- the first one that gains `gain` points --
+    and its start is where the rise began.
+    """
+    t = right["t"]
+    keep = np.flatnonzero(t >= after)
+    if len(keep) < 5:
+        return None
+    hz = 1.0 / max(float(np.median(np.diff(t))), 1e-6)
+    grip = box(right["grip"][keep][:, None], max(3, int(round(smooth_s * hz))))[:, 0]
+    i = 0
+    while i < len(grip) - 1:
+        if grip[i + 1] <= grip[i] + 0.05:
+            i += 1
+            continue
+        j = i
+        while j < len(grip) - 1 and grip[j + 1] >= grip[j] - 1.0:
+            j += 1
+        if grip[j] - grip[i] >= gain:
+            return float(t[keep][i])
+        i = j + 1
+    return None
+
+
 def cut_advance(right: dict, after: float, advance_mm: float,
                 smooth_s: float) -> float | None:
     """The cutter's deepest advance: it stops going in and comes back out.
@@ -345,13 +381,13 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
         tg = gesture_start(left["t"], left["grip"], stuck, a.open_max_s, -1)
     t_open, open_from = (grasp_open(left, tg, a.open_grip, a.open_max_s)
                          if have_left else (None, None))
+    # The cut itself is a judgement about tissue, not a channel reading, so it
+    # is left for the reviewer to place unless --cut says otherwise.
     tc = (cut_advance(right, tg, a.cut_advance_mm, a.smooth_s)
-          if right is not None and tg is not None else None)
-    # The reviewer's lead-in is not a fixed number of seconds: it runs 2.3 s on
-    # a 5 s episode and 15.6 s on a 35 s one. As a share of the held period it
-    # is steady instead -- 0.46 to 0.89 of grasp_close..cut, median 0.66 -- and
-    # that rule cuts the worst-case error on the six from 758 frames to 253.
-    cut_from = None if tc is None else tc - a.cut_approach_frac * (tc - tg)
+          if a.cut == "advance" and right is not None and tg is not None else None)
+    cut_from = (cutter_opens(right, tg, a.cutter_open_gain, a.cutter_smooth_s)
+                if right is not None and tg is not None else None)
+
 
     labels = np.full(n, "preparing", object)
     pinned = np.zeros(n, bool)
@@ -372,11 +408,13 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
         marks["close_end_t"] = (float(close_end(left, tg, a.min_close_s,
                                                 a.max_close_s, a.settle_s))
                                 if left is not None else None)
-        if tc is not None:
-            labels[(times >= max(cut_from, tg)) & (times < tc)] = "cut_approach"
+        if cut_from is not None and cut_from > tg:
+            labels[times >= cut_from] = "cut_approach"
+            pinned |= times >= cut_from
+        marks["cut_approach_t"] = None if cut_from is None else float(cut_from)
     if tc is not None:
         labels[times >= tc] = "post_cut_retract"
-        pinned |= times >= max(cut_from, tg if tg is not None else cut_from)
+        pinned |= times >= tc
 
     if a.one_way:
         monotone = one_way(labels, pinned)
@@ -428,8 +466,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="longest run still read as one jaw gesture")
     p.add_argument("--cut-advance-mm", type=float, default=12.0,
                    help="the cutter must advance this far to count as a cut")
-    p.add_argument("--cut-approach-frac", type=float, default=0.65,
-                   help="lead-in as a share of grasp_close..cut (reviewed median 0.66)")
+    p.add_argument("--cutter-smooth-s", type=float, default=0.15,
+                   help="smoothing for the cutter grip; its rises are small")
+    p.add_argument("--cutter-open-gain", type=float, default=10.0,
+                   help="grip points a rise must gain to be the cutter opening")
+    p.add_argument("--cut", choices=("manual", "advance"), default="manual",
+                   help="leave the cut to the reviewer, or guess it from the advance")
     p.add_argument("--free-flow", dest="one_way", action="store_false",
                    help="allow labels to run backwards along ORDER (default: not)")
     return p
@@ -465,7 +507,7 @@ def main() -> int:
             "grasp_pick": a.grasp_pick,
             "grasp_approach": "grasp_open -> grasp_close",
             "lift": "grasp_close onward; lift_interval_t marks the moving part",
-            "cut": "the cutter's deepest advance, on its own insertion depth",
+            "cut_approach": "starts when the cutter starts opening its jaw",
             "motion_signal": "MCU/4_left_gripper/rcm_position, 3-D speed",
             "one_way": ("labels never move backwards along " + " < ".join(ORDER)
                         if a.one_way else False),
@@ -473,7 +515,8 @@ def main() -> int:
             "move_lo_mm_s": a.move_lo, "dwell_s": a.dwell_s,
             "open_grip": a.open_grip, "open_max_s": a.open_max_s,
             "cut_advance_mm": a.cut_advance_mm,
-            "cut_approach_frac": a.cut_approach_frac,
+            "cutter_open_gain": a.cutter_open_gain,
+            "cutter_smooth_s": a.cutter_smooth_s, "cut": a.cut,
             "stationary_s": a.stationary_s,
             "min_displacement_mm": a.min_displacement_mm,
         }

@@ -111,27 +111,28 @@
     "excluded": false,
     "frames": 372,
     "note": "",
-    "events": {"grasp_open": 4, "grasp_close": 99, "cut": 269},
+    "events": {"grasp_open": 4, "grasp_close": 98, "cut": 353},
     "marks": [
     [    0, "preparing"],
     [    4, "grasp_approach"],
-    [   99, "cut_approach"],
-    [  269, "post_cut_retract"]
+    [   98, "lift"],
+    [  197, "cut_approach"],
+    [  353, "post_cut_retract"]
     ]
   },
   {
     "episode": "20260712_120227",
-    "reviewed": false,
+    "reviewed": true,
     "excluded": false,
     "frames": 525,
     "note": "",
-    "events": {"grasp_open": 6, "grasp_close": 148, "cut": 361},
+    "events": {"grasp_open": 39, "grasp_close": 210, "cut": 494},
     "marks": [
     [    0, "preparing"],
-    [    6, "grasp_approach"],
-    [  148, "lift"],
-    [  240, "cut_approach"],
-    [  361, "post_cut_retract"]
+    [   39, "grasp_approach"],
+    [  210, "lift"],
+    [  354, "cut_approach"],
+    [  494, "post_cut_retract"]
     ]
   },
   {

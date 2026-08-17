@@ -86,6 +86,7 @@ b.chip{display:inline-block;width:9px;height:9px;border-radius:2px;margin:0 5px 
     drag a boundary or an event pin &nbsp;·&nbsp; <kbd>←</kbd><kbd>→</kbd> frame
     (<kbd>shift</kbd> ×10) &nbsp;·&nbsp; <kbd>1</kbd>–<kbd>5</kbd> set phase here
     &nbsp;·&nbsp; <kbd>q</kbd><kbd>w</kbd><kbd>e</kbd> set grasp_open / grasp_close / cut here
+    (the boundary follows)
     &nbsp;·&nbsp; <kbd>x</kbd> delete nearest &nbsp;·&nbsp; <kbd>space</kbd> play
     &nbsp;·&nbsp; <kbd>j</kbd><kbd>k</kbd> episode &nbsp;·&nbsp; <kbd>r</kbd> reviewed
     &nbsp;·&nbsp; <kbd>d</kbd> exclude
@@ -183,6 +184,24 @@ function save(){
 function edit(fn){ fn(); S.reviewed = true; sortMarks(); save(); draw(); }
 function sortMarks(){ S.marks.sort((a, b) => a[0] - b[0]); }
 
+// Each instant IS a phase boundary: the event and the mark that starts the
+// named phase are one thing, so moving either moves the other.
+const BOUNDARY = {grasp_open: 'grasp_approach', grasp_close: 'lift',
+                  cut: 'post_cut_retract'};
+
+function bindBoundary(name, frame){
+  const step = BOUNDARY[name];
+  if (!step) return;
+  const i = S.marks.findIndex(m => m[1] === step);
+  if (frame === null){ if (i > 0) S.marks.splice(i, 1); return; }
+  if (i >= 0) S.marks[i][0] = frame; else S.marks.push([frame, step]);
+}
+
+function bindEvent(step, frame){
+  const name = Object.keys(BOUNDARY).find(k => BOUNDARY[k] === step);
+  if (name) S.events[name] = frame;
+}
+
 function setEvent(i, frame){
   const name = EVENTS[i];
   if (frame !== null){                            // instants run one way too
@@ -191,7 +210,7 @@ function setEvent(i, frame){
     for (let j = i + 1; j < EVENTS.length; j++){ const f = S.events[EVENTS[j]];
       if (f !== null && f < frame) return say(`${name} would land after ${EVENTS[j]}`, true); }
   }
-  edit(() => S.events[name] = frame);
+  edit(() => { S.events[name] = frame; bindBoundary(name, frame); });
 }
 
 function toggleExcluded(){
@@ -310,7 +329,8 @@ addEventListener('mousemove', e => {
   } else {
     const lo = S.marks[drag.mark - 1][0] + 1;
     const hi = drag.mark + 1 < S.marks.length ? S.marks[drag.mark + 1][0] - 1 : N() - 1;
-    edit(() => S.marks[drag.mark][0] = Math.max(lo, Math.min(hi, f)));
+    edit(() => { const g = Math.max(lo, Math.min(hi, f));
+                 S.marks[drag.mark][0] = g; bindEvent(S.marks[drag.mark][1], g); });
     seek(S.marks[drag.mark][0]);
   }
 });
@@ -332,7 +352,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'r'){ S.reviewed = !S.reviewed; save(); draw(); }
   else if (e.key === 'd') toggleExcluded();
   else if (e.key === 'x'){ const n = nearest(at());
-    if (n > 0) edit(() => S.marks.splice(n, 1)); }
+    if (n > 0) edit(() => { bindEvent(S.marks[n][1], null); S.marks.splice(n, 1); }); }
   else if (EVENT_KEYS.includes(e.key)){             // press again to clear it
     const i = EVENT_KEYS.indexOf(e.key), f = at();
     setEvent(i, S.events[EVENTS[i]] === f ? null : f);
