@@ -47,11 +47,11 @@ from label_steps_v3 import (                                             # noqa:
 
 DEFAULTS = tuning_defaults()          # read off the labeller's own parser
 KNOBS = ("move_hi", "move_lo", "dwell_s", "open_grip", "open_max_s",
-         "cut_advance_mm", "cut_approach_s")
+         "cut_advance_mm", "cut_approach_frac")
 GRID = dict(move_hi=[4.0, 5.0, 6.0, 8.0], move_lo=[2.0, 3.0, 4.0],
             dwell_s=[0.10, 0.15, 0.30], open_grip=[45.0, 55.0, 65.0],
             open_max_s=[1.5, 3.0, 5.0], cut_advance_mm=[8.0, 12.0, 20.0],
-            cut_approach_s=[2.5, 3.0, 3.5, 4.0])
+            cut_approach_frac=[0.5, 0.6, 0.65, 0.75])
 
 
 def load_rows(path: Path) -> dict:

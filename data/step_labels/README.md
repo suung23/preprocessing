@@ -18,7 +18,8 @@ each — rather than phases of their own.
         preparing          before the left jaw opens
         grasp_approach     jaw open, moving in       (grasp_open -> grasp_close)
         lift               specimen taken and held   (grasp_close onward)
-        cut_approach       cutter coming in          (3 s before cut)
+        cut_approach       cutter coming in          (last 65 % of
+                                                    grasp_close..cut)
         post_cut_retract   backing out after the cut
 
     events, one frame each, null when not in the clip
@@ -74,11 +75,11 @@ both writing `260712_manual.json` under the same one-way rule.
 ## Coverage
 
     phase              seconds   share   episodes
-    cut_approach          1490   33.8 %       440
-    preparing             1156   26.2 %       541
-    lift                   985   22.3 %       405
-    grasp_approach         650   14.7 %       458
-    post_cut_retract       133    3.0 %       194
+    cut_approach          1540   34.9 %       440
+    preparing             1072   24.3 %       541
+    lift                  1027   23.3 %       470
+    grasp_approach         631   14.3 %       458
+    post_cut_retract       145    3.3 %       194
 
     event            episodes
     grasp_close           470
@@ -107,20 +108,23 @@ UI. The derived labels agree with them on 77 % of frames overall, and the two
 grasp events land exactly on four of the six:
 
     episode   frames   agree    grasp_open   grasp_close   cut
-    122425      2086     63 %           -8           +12   -20
-    112403       941     87 %            0             0   +31
-    114142       737     88 %          -48           +11    +1
-    155846       399     95 %            0             0   +14
-    154802       305     94 %            0             0   +10
-    112042       301     80 %            0             0   -11
-                                              (errors in frames, 60 fps)
+    112403       941     96 %            0             0   +31
+    112042       301     96 %            0             0   -11
+    155846       399     90 %            0             0   +14
+    122425      2086     86 %           -8           +12   -20
+    114142       737     82 %          -48           +11    +1
+    154802       305     82 %            0             0   +10
+    weighted    4769     88 %      (event errors in frames, 60 fps)
 
-Every event is within half a second. What the frame agreement loses is almost
-all `cut_approach`: the reviewer's lead-in is 2.3–4.0 s on five episodes but
-15.6 s on 122425, and no single rule fits both. Reading the onset off the
-cutter's own advance was tried and is worse in the median (109 frames against
-34), so the fixed lead-in stays. Six episodes is still a thin basis — review
-more and re-run `manual_labels.py score`.
+Every event lands within half a second and the two grasp events are exact on
+four of the six. `cut_approach` is where the rest goes, and it is why the
+lead-in is proportional rather than a fixed number of seconds: the reviewer
+allows 2.3 s on a 5 s episode and 15.6 s on a 35 s one, but as a share of
+`grasp_close..cut` that is a steady 0.46–0.89, median 0.66. A fixed 3 s is
+closer in the median (28 frames against 36) but three times worse at its worst
+(758 against 253), and it leaves `lift` empty on episodes where the cut comes
+quickly. Six episodes is still a thin basis — review more and re-run
+`manual_labels.py score`.
 
 CHECK BY EYE. `cut` is a motion turning point, not a cutting action: the cutter
 advanced at least 12 mm (`--cut-advance-mm`) and then stopped going in. It

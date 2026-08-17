@@ -347,7 +347,11 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
                          if have_left else (None, None))
     tc = (cut_advance(right, tg, a.cut_advance_mm, a.smooth_s)
           if right is not None and tg is not None else None)
-    cut_from = None if tc is None else max(tc - a.cut_approach_s, tg)
+    # The reviewer's lead-in is not a fixed number of seconds: it runs 2.3 s on
+    # a 5 s episode and 15.6 s on a 35 s one. As a share of the held period it
+    # is steady instead -- 0.46 to 0.89 of grasp_close..cut, median 0.66 -- and
+    # that rule cuts the worst-case error on the six from 758 frames to 253.
+    cut_from = None if tc is None else tc - a.cut_approach_frac * (tc - tg)
 
     labels = np.full(n, "preparing", object)
     pinned = np.zeros(n, bool)
@@ -424,8 +428,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="longest run still read as one jaw gesture")
     p.add_argument("--cut-advance-mm", type=float, default=12.0,
                    help="the cutter must advance this far to count as a cut")
-    p.add_argument("--cut-approach-s", type=float, default=3.0,
-                   help="lead-in before the cut; the reviewed six median 2.97 s")
+    p.add_argument("--cut-approach-frac", type=float, default=0.65,
+                   help="lead-in as a share of grasp_close..cut (reviewed median 0.66)")
     p.add_argument("--free-flow", dest="one_way", action="store_false",
                    help="allow labels to run backwards along ORDER (default: not)")
     return p
@@ -469,7 +473,7 @@ def main() -> int:
             "move_lo_mm_s": a.move_lo, "dwell_s": a.dwell_s,
             "open_grip": a.open_grip, "open_max_s": a.open_max_s,
             "cut_advance_mm": a.cut_advance_mm,
-            "cut_approach_s": a.cut_approach_s,
+            "cut_approach_frac": a.cut_approach_frac,
             "stationary_s": a.stationary_s,
             "min_displacement_mm": a.min_displacement_mm,
         }
