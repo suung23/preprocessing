@@ -11,9 +11,10 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from label_steps_v3 import one_way, runs  # noqa: E402
-from label_steps_v3 import EVENTS  # noqa: E402
+from label_steps_v3 import EVENT_BOUNDARY  # noqa: E402
 from manual_labels import (  # noqa: E402
     cmd_apply,
+    cmd_sync_events,
     dump_manual,
     labels_of,
     load_manual,
@@ -23,10 +24,20 @@ from manual_labels import (  # noqa: E402
 )
 
 
+def _events_for(marks):
+    """The events these marks imply: each one IS a phase's first frame."""
+    starts = {step: f for f, step in reversed(marks)}
+    return {name: starts.get(phase) for name, phase in EVENT_BOUNDARY.items()}
+
+
 def _entry(marks, frames=100, reviewed=True, events=None, excluded=False):
+    """A manual entry. Events default to the ones the marks imply, because an
+    entry whose events contradict its marks is invalid and would fail every
+    test for an unrelated reason."""
     return dict(episode="20260712_000000", reviewed=reviewed, excluded=excluded,
                 frames=frames, note="",
-                events=events or {k: None for k in EVENTS}, marks=marks)
+                events=_events_for(marks) if events is None else events,
+                marks=marks)
 
 
 def test_marks_round_trip_through_runs():
@@ -42,22 +53,34 @@ def test_marks_round_trip_through_runs():
 
 
 def test_validate_holds_events_to_the_same_one_way_rule():
-    good = _entry([[0, "preparing"], [10, "lift"]],
-                  events=dict(grasp_open=5, grasp_close=10, cut=40))
-    assert validate(good) == []
+    full = [[0, "preparing"], [5, "grasp_approach"], [10, "lift"],
+            [20, "cut_approach"], [40, "post_cut_retract"]]
+    assert validate(_entry(full)) == []
 
-    backwards = _entry([[0, "preparing"], [10, "lift"]],
-                       events=dict(grasp_open=30, grasp_close=10, cut=None))
+    backwards = _entry(full, events=dict(grasp_open=30, grasp_close=10, cut=40))
     assert any("comes after" in p for p in validate(backwards))
 
-    outside = _entry([[0, "preparing"]], events=dict(grasp_open=500, grasp_close=None,
-                                                     cut=None))
+    outside = _entry(full, events=dict(grasp_open=500, grasp_close=10, cut=40))
     assert any("outside" in p for p in validate(outside))
 
-    # a gap in the middle is fine: not every episode reaches every event
-    sparse = _entry([[0, "preparing"]], events=dict(grasp_open=5, grasp_close=None,
-                                                    cut=40))
-    assert validate(sparse) == []
+    # a gap is fine: not every episode reaches every event
+    sparse = [[0, "preparing"], [5, "grasp_approach"], [10, "lift"]]
+    assert validate(_entry(sparse)) == []
+    assert _entry(sparse)["events"]["cut"] is None
+
+
+def test_validate_requires_each_event_to_sit_on_its_own_boundary():
+    marks = [[0, "preparing"], [5, "grasp_approach"], [10, "lift"]]
+
+    drifted = _entry(marks, events=dict(_events_for(marks), grasp_open=4))
+    assert any("grasp_approach begins at 5" in p for p in validate(drifted))
+
+    orphan_event = _entry(marks, events=dict(_events_for(marks), cut=40))
+    assert any("post_cut_retract begins at None" in p
+               for p in validate(orphan_event))
+
+    orphan_boundary = _entry(marks, events=dict(_events_for(marks), grasp_open=None))
+    assert any("grasp_open is None" in p for p in validate(orphan_boundary))
 
 
 def test_excluded_episodes_skip_validation_and_scoring():
@@ -67,7 +90,8 @@ def test_excluded_episodes_skip_validation_and_scoring():
 
 
 def test_validate_accepts_a_one_way_episode():
-    assert validate(_entry([[0, "preparing"], [10, "lift"], [20, "post_cut_retract"]])) == []
+    assert validate(_entry([[0, "preparing"], [10, "lift"],
+                            [20, "post_cut_retract"]])) == []
 
 
 def test_validate_rejects_backwards_and_malformed_marks():
@@ -146,6 +170,21 @@ def test_apply_drops_excluded_episodes(tmp_path):
 
     kept = [json.loads(l)["episode"] for l in out.read_text().splitlines()]
     assert kept == ["20260712_000001"]
+
+
+def test_sync_events_puts_every_event_back_on_its_boundary(tmp_path):
+    marks = [[0, "preparing"], [5, "grasp_approach"], [10, "lift"]]
+    manual = tmp_path / "manual.json"
+    dump_manual([_entry(marks, events=dict(grasp_open=4, grasp_close=None, cut=40))],
+                manual)
+
+    cmd_sync_events(argparse.Namespace(manual=manual))
+
+    entry = load_manual(manual)[0]
+    assert entry["events"]["grasp_open"] == 5      # the mark decided
+    assert entry["events"]["grasp_close"] == 10    # the missing event was filled
+    assert [f for f, s in entry["marks"] if s == "post_cut_retract"] == [40]
+    assert validate(entry) == []                   # and the entry is valid now
 
 
 def test_dump_manual_is_reloadable(tmp_path):
