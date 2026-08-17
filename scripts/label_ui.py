@@ -146,7 +146,7 @@ async function load(name){
   ep = name; $('#episode').value = ep;
   S = await (await fetch('/api/episode/' + ep)).json();
   $('#exclude').textContent = S.excluded ? 'excluded — restore' : 'exclude episode';
-  if (S.ready) { video.src = '/proxy/' + ep + '.mp4'; say(''); }
+  if (S.ready) { video.src = '/proxy/' + ep + '.mp4'; video.load(); say(''); }
   else { video.removeAttribute('src'); video.load();   // else the last frame stays up
          say('building this clip… (about a minute, once)'); waitForProxy(name); }
   draw();
@@ -363,6 +363,10 @@ addEventListener('keydown', e => {
   else return;
   e.preventDefault();
 });
+video.addEventListener('error', () => {
+  const c = video.error && video.error.code;
+  say(`the browser could not load this clip (media error ${c})`, true);
+});
 addEventListener('resize', () => S && draw());
 boot();
 </script>
@@ -418,17 +422,21 @@ class Store:
     def __init__(self, a: argparse.Namespace):
         self.root, self.manual_path, self.proxy_dir = a.root, a.manual, a.proxy_dir
         self.rows = load_rows(a.labels)
+        self.access_log = bool(a.access_log)
         self.pending: set[str] = set()
         self.lock = threading.Lock()
-        self.pool = ThreadPoolExecutor(max_workers=max(1, a.jobs // 2))
+        self.pool = ThreadPoolExecutor(max_workers=max(1, a.jobs))
 
-    def want_proxy(self, episode: str) -> bool:
+    def want_proxy(self, episode: str, ahead: bool = False) -> bool:
         """True if the clip is ready; otherwise start building it.
 
         Opening an episode is the request to transcode it. Without this only
         the episodes named in the manual file were ever built, and every other
         one sat polling a proxy that nobody had queued.
         """
+        if ahead:
+            threading.Thread(target=self.look_ahead, args=(episode,),
+                             daemon=True).start()
         if (self.proxy_dir / f"{episode}.mp4").exists():
             return True
         with self.lock:
@@ -437,6 +445,15 @@ class Store:
             self.pending.add(episode)
         self.pool.submit(self._build, episode)
         return False
+
+    def look_ahead(self, episode: str, n: int = 6) -> None:
+        """Queue the next few episodes: that is where the reviewer is going."""
+        order = self.order()
+        if episode not in order:
+            return
+        i = order.index(episode)
+        for nxt in order[i + 1:i + 1 + n]:
+            self.want_proxy(nxt)
 
     def _build(self, episode: str) -> None:
         try:
@@ -494,15 +511,25 @@ class Store:
                     reviewed=bool(entry.get("reviewed")),
                     excluded=bool(entry.get("excluded")),
                     derived=marks_of(row), derived_events=events_of(row),
-                    ready=self.want_proxy(episode))
+                    ready=self.want_proxy(episode, ahead=True))
 
 
 def handler(store: Store):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
-        def log_message(self, *args):
-            pass
+        def log_message(self, fmt, *args):
+            if store.access_log:
+                print(f"[req] {self.address_string()} {fmt % args}", flush=True)
+
+        def handle_one_request(self):
+            # A video element aborts requests constantly -- it seeks, it
+            # cancels. Those are not faults and their tracebacks buried the
+            # lines that matter.
+            try:
+                super().handle_one_request()
+            except (ConnectionResetError, BrokenPipeError):
+                self.close_connection = True
 
         def reply(self, body: bytes, kind: str, code: int = 200, extra=()):
             self.send_response(code)
@@ -600,7 +627,10 @@ def main() -> int:
     p.add_argument("--proxy-dir", type=Path, default=Path("results/proxy"))
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--jobs", type=int, default=12)
+    p.add_argument("--jobs", type=int, default=24,
+                   help="concurrent transcodes; decode is the whole cost")
+    p.add_argument("--access-log", action="store_true",
+                   help="print every request, to see what the browser asks for")
     p.add_argument("--all", action="store_true",
                    help="build proxies for every episode, not just the manual file's")
     a = p.parse_args()

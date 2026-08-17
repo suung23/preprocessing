@@ -67,10 +67,13 @@ is held at least 30 % as long as the longest close there
 114142 the first close is a 1.06 s squeeze and the real grasp lasts 6.39 s,
 while on 122425 the jaw closes six times and the reviewer marked the first at
 6.70 s although the longest is 9.72 s near the end. The relative test
-reproduces all six reviewed episodes, for any ratio between 0.2 and 0.5. Reading jaw
-state alone labelled 80 % of everything a cut, because most cutter channels sit
-parked at 0 — which is also why `cut` is no longer read from the cutter's jaw
-at all, but from the distance between the two tips.
+reproduces all seven reviewed episodes, for any ratio between 0.2 and 0.5.
+
+`cut_approach` starts where the cutter's own grip rises by at least
+`--cutter-open-gain` points. It cannot use the 55 % crossing the left jaw uses:
+the cutter's grip sits around 45–55 and wobbles across that line — nine
+spurious crossings on 112403 alone — and on 112042 the channel spans only 32–46
+and never crosses at all.
 
 Motion is the 3-D speed of `rcm_position`, box-smoothed over 0.25 s and read
 through a Schmitt trigger (on above 5 mm/s, off below 3; the noise floor is
@@ -112,11 +115,12 @@ RELIABLE. `grasp_close` and the phases hanging off it. The event separates by
 holding after it by 5× in 3-D speed (median 15.2 vs 2.9 mm/s).
 
 CHECK BY EYE. `grasp_open` at the 55 % threshold, and therefore the
-`preparing` / `grasp_approach` boundary. It is one threshold on one channel.
+`preparing` / `grasp_approach` boundary. It is one threshold on one channel, and
+it is missing on 88 grasping episodes that were already recording with the jaw
+open.
 
-MEASURED AGAINST HAND LABELS. Six episodes were reviewed frame by frame in the
-UI. The derived labels agree with them on 77 % of frames overall, and the two
-grasp events land exactly on four of the six:
+MEASURED AGAINST HAND LABELS. Seven episodes were reviewed frame by frame in
+the UI, and the two grasp boundaries land exactly on four of the seven:
 
     episode   frames   grasp_open   grasp_close   cut_approach start
     112042       301            0             0    not found
@@ -140,14 +144,14 @@ size instead (`--cutter-open-gain`), and on 112042 the whole channel spans only
 32–46 and no opening is found at all. Seven episodes is still a thin basis —
 review more and re-run `manual_labels.py score`.
 
-CHECK BY EYE. `cut` is a motion turning point, not a cutting action: the cutter
-advanced at least 12 mm (`--cut-advance-mm`) and then stopped going in. It
-fires on 440 of the 470 grasping episodes. Whether tissue was actually divided
-at that instant is not something these channels record, so do not read the
-label as proof of a cut.
+NOT DERIVED AT ALL. `cut`. Whether tissue was divided is not something these
+channels record, so the derived file leaves it null and a reviewer places it;
+`--cut advance` restores an older guess from the cutter's deepest advance, which
+is a motion turning point and not evidence of a cut.
 
-`lift` runs to the end of the episode, so raising, holding and any
-re-manipulation are one label. Use `lift_interval_t` to separate them.
+`lift` runs to `cut_approach` or to the end of the episode, so raising, holding
+and any re-manipulation are one label. Use `lift_interval_t` to separate the
+part that is genuinely still moving.
 
 ## What changed
 

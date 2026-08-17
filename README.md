@@ -8,6 +8,12 @@ This repository holds only preprocessing. It does not train, evaluate, deploy,
 or talk to a simulator. Its output is a dataset plus a set of machine-checkable
 claims about that dataset; what consumes them is not its concern.
 
+> **처음 오신 분은 [docs/step-labels-onboarding.ko.md](docs/step-labels-onboarding.ko.md)
+> 부터 보세요.** 260712 세션의 수술 단계 라벨을 만들고 손으로 고치는 전 과정을,
+> 데이터가 하나도 없는 컴퓨터를 가정해 한국어로 적어두었습니다 — NAS에서 무엇을
+> 얼마나 받아야 하는지, `data/step_labels/`를 어떻게 갱신하는지, 브라우저 검토
+> UI를 어떻게 띄우는지까지.
+
 ## Why it is a separate thing
 
 A dataset that is nearly right is worse than one that is obviously wrong,
