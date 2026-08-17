@@ -18,7 +18,7 @@ each — rather than phases of their own.
         preparing          before the left jaw opens
         grasp_approach     jaw open, moving in       (grasp_open -> grasp_close)
         lift               specimen taken and held   (grasp_close onward)
-        cut_approach       cutter coming in          (3.5 s before cut)
+        cut_approach       cutter coming in          (3 s before cut)
         post_cut_retract   backing out after the cut
 
     events, one frame each, null when not in the clip
@@ -50,11 +50,15 @@ guessed:
     grip           jaw openness 0..100   (board 4 = left grasper, 5 = right cutter)
     rcm_position   tool tip in 3-D, mm
 
-`grasp_close` walks back to where the jaw began to fall from the close that
-HOLDS LONGEST (jaw was open, goes shut, stays shut at least 0.4 s), and
-`grasp_open` from the LAST opening before it. Taking the first of each — what
-v1 did — picks a brief squeeze over the real grasp: on 114142 the first close
-lasts 1.06 s and the grasp that carries the specimen lasts 6.39 s. Reading jaw
+`grasp_close` walks back to where the jaw began to fall from the FIRST close
+that is a serious grasp, and `grasp_open` from the last opening before it.
+Which close counts is judged inside its own episode: a close qualifies when it
+is held at least 30 % as long as the longest close there
+(`--grasp-hold-ratio`). Neither "first" nor "longest" works on its own — on
+114142 the first close is a 1.06 s squeeze and the real grasp lasts 6.39 s,
+while on 122425 the jaw closes six times and the reviewer marked the first at
+6.70 s although the longest is 9.72 s near the end. The relative test
+reproduces all six reviewed episodes, for any ratio between 0.2 and 0.5. Reading jaw
 state alone labelled 80 % of everything a cut, because most cutter channels sit
 parked at 0 — which is also why `cut` is no longer read from the cutter's jaw
 at all, but from the distance between the two tips.
@@ -98,12 +102,25 @@ holding after it by 5× in 3-D speed (median 15.2 vs 2.9 mm/s).
 CHECK BY EYE. `grasp_open` at the 55 % threshold, and therefore the
 `preparing` / `grasp_approach` boundary. It is one threshold on one channel.
 
-MEASURED AGAINST HAND LABELS. Two episodes were reviewed frame by frame in the
-UI; the derived labels agree with them on 90.6 % of frames, and every remaining
-boundary is under a second out (`grasp_approach` 0.41 s early, `lift` 0.09 s
-late, `cut_approach` 0.47 s late). No setting in the tuning grid does better,
-so what is left is not a threshold to turn. Two episodes is a thin basis —
-review more and re-run `manual_labels.py score`.
+MEASURED AGAINST HAND LABELS. Six episodes were reviewed frame by frame in the
+UI. The derived labels agree with them on 77 % of frames overall, and the two
+grasp events land exactly on four of the six:
+
+    episode   frames   agree    grasp_open   grasp_close   cut
+    122425      2086     63 %           -8           +12   -20
+    112403       941     87 %            0             0   +31
+    114142       737     88 %          -48           +11    +1
+    155846       399     95 %            0             0   +14
+    154802       305     94 %            0             0   +10
+    112042       301     80 %            0             0   -11
+                                              (errors in frames, 60 fps)
+
+Every event is within half a second. What the frame agreement loses is almost
+all `cut_approach`: the reviewer's lead-in is 2.3–4.0 s on five episodes but
+15.6 s on 122425, and no single rule fits both. Reading the onset off the
+cutter's own advance was tried and is worse in the median (109 frames against
+34), so the fixed lead-in stays. Six episodes is still a thin basis — review
+more and re-run `manual_labels.py score`.
 
 CHECK BY EYE. `cut` is a motion turning point, not a cutting action: the cutter
 advanced at least 12 mm (`--cut-advance-mm`) and then stopped going in. It

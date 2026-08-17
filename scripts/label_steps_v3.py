@@ -260,29 +260,38 @@ def grasp_open(board: dict, before: float | None, open_grip: float,
     return opened, opened
 
 
-def grasp_close_event(board: dict, closed: float, open_: float,
-                      hold_s: float) -> float | None:
-    """The close that HOLDS, not the first one that merely sticks.
+def grasp_close_event(board: dict, closed: float, open_: float, hold_s: float,
+                      hold_ratio: float) -> float | None:
+    """The FIRST close that is a serious grasp, judged within its own episode.
 
-    v1 took the first close that stayed shut 0.4 s, and on 114142 that is a
-    1.06 s squeeze at frame 74 while the grasp that carries the specimen is at
-    frame 358 and stays shut 6.39 s. The reviewer marked the second one. What
-    separates them is how long the jaw stays down, so that is what is tested:
-    of the closes that qualify, the one held longest wins.
+    Neither "first" nor "longest" reproduces the reviewer. On 114142 the first
+    close is a 1.06 s squeeze and the grasp that carries the specimen lasts
+    6.39 s, so the first is wrong; on 122425 the jaw closes six times and the
+    reviewer marked the first of them at 6.70 s while the longest is 9.72 s
+    near the end of the clip, so the longest is wrong too.
+
+    What separates them is scale: a squeeze is short RELATIVE to the real grasp
+    in the same episode. So a close qualifies when it is held at least
+    `hold_ratio` as long as the longest close there, and the earliest qualifier
+    wins. Over the six reviewed episodes that reproduces every one, and it does
+    so for any ratio between 0.2 and 0.5.
     """
     t, grip = board["t"], board["grip"]
     if len(t) < 5 or float(np.std(grip)) < 2.0:
         return None                      # flat channel carries no information
     shut = grip <= closed
-    best, best_held = None, 0.0
+    reopens = np.flatnonzero(~shut[1:] & shut[:-1]) + 1
+    found = []
     for i in np.flatnonzero(shut[1:] & ~shut[:-1]) + 1:
         if not np.any(grip[:i] >= open_):
             continue                     # never opened first: not a grasp
-        reopen = np.flatnonzero(~shut[i:])
-        held = float((t[i + reopen[0]] if len(reopen) else t[-1]) - t[i])
-        if held >= hold_s and held > best_held:
-            best, best_held = float(t[i]), held
-    return best
+        after = reopens[reopens > i]
+        found.append((float(t[i]),
+                      float((t[after[0]] if len(after) else t[-1]) - t[i])))
+    if not found:
+        return None
+    need = max(hold_s, hold_ratio * max(held for _, held in found))
+    return next((when for when, held in found if held >= need), None)
 
 
 def cut_advance(right: dict, after: float, advance_mm: float,
@@ -320,8 +329,9 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
     n = int(row["frames"])
     times = np.linspace(row["steps"][0]["t0"], row["steps"][-1]["t1"], n)
     have_left = left is not None and len(left["t"]) >= 5
-    stuck = (grasp_close_event(left, a.closed_grip, a.open_grip, a.hold_s)
-             if have_left and a.grasp_pick == "longest" else row.get("grasp_event_t"))
+    stuck = (grasp_close_event(left, a.closed_grip, a.open_grip, a.hold_s,
+                               a.grasp_hold_ratio)
+             if have_left and a.grasp_pick == "derived" else row.get("grasp_event_t"))
     mvL = None
     if have_left:
         mvL, _ = moving(left["pos"], left["t"], a.move_hi, a.move_lo,
@@ -404,16 +414,18 @@ def build_parser() -> argparse.ArgumentParser:
                    help="grip %% at or below which a jaw counts as shut")
     p.add_argument("--hold-s", type=float, default=0.4,
                    help="a close must stay shut this long to count at all")
-    p.add_argument("--grasp-pick", choices=("longest", "first"), default="longest",
-                   help="which sticking close is the grasp (v1 took the first)")
+    p.add_argument("--grasp-pick", choices=("derived", "v1"), default="derived",
+                   help="re-find the grasp, or reuse v1's first sticking close")
+    p.add_argument("--grasp-hold-ratio", type=float, default=0.3,
+                   help="a close counts once held this fraction of the longest one")
     p.add_argument("--open-grip", type=float, default=55.0,
                    help="grip %% the jaw must rise through to count as opened")
     p.add_argument("--open-max-s", type=float, default=3.0,
                    help="longest run still read as one jaw gesture")
     p.add_argument("--cut-advance-mm", type=float, default=12.0,
                    help="the cutter must advance this far to count as a cut")
-    p.add_argument("--cut-approach-s", type=float, default=3.5,
-                   help="lead-in before the cut; the reviewed pair sit at 3.3 and 4.0")
+    p.add_argument("--cut-approach-s", type=float, default=3.0,
+                   help="lead-in before the cut; the reviewed six median 2.97 s")
     p.add_argument("--free-flow", dest="one_way", action="store_false",
                    help="allow labels to run backwards along ORDER (default: not)")
     return p

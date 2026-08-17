@@ -32,7 +32,7 @@
   {
     "episode": "20260712_114258",
     "reviewed": false,
-    "excluded": false,
+    "excluded": true,
     "frames": 302,
     "note": "",
     "events": {"grasp_open": 1, "grasp_close": 185, "cut": 240},
@@ -45,60 +45,64 @@
   },
   {
     "episode": "20260712_122425",
-    "reviewed": false,
+    "reviewed": true,
     "excluded": false,
     "frames": 2086,
     "note": "",
-    "events": {"grasp_open": 4, "grasp_close": 95, "cut": 180},
+    "events": {"grasp_open": 12, "grasp_close": 83, "cut": 1137},
     "marks": [
     [    0, "preparing"],
-    [    4, "grasp_approach"],
-    [   95, "lift"],
-    [  119, "cut_approach"],
-    [  180, "post_cut_retract"]
+    [   12, "preparing"],
+    [   13, "grasp_approach"],
+    [   83, "lift"],
+    [   84, "lift"],
+    [  198, "cut_approach"],
+    [ 1137, "post_cut_retract"]
     ]
   },
   {
     "episode": "20260712_155846",
-    "reviewed": false,
+    "reviewed": true,
     "excluded": false,
     "frames": 399,
     "note": "",
-    "events": {"grasp_open": 4, "grasp_close": 61, "cut": null},
+    "events": {"grasp_open": 4, "grasp_close": 61, "cut": 373},
     "marks": [
     [    0, "preparing"],
     [    4, "grasp_approach"],
-    [   61, "lift"]
+    [   61, "lift"],
+    [  200, "cut_approach"],
+    [  373, "post_cut_retract"]
     ]
   },
   {
     "episode": "20260712_112042",
-    "reviewed": false,
+    "reviewed": true,
     "excluded": false,
     "frames": 301,
     "note": "",
-    "events": {"grasp_open": 3, "grasp_close": 56, "cut": 131},
+    "events": {"grasp_open": 3, "grasp_close": 56, "cut": 268},
     "marks": [
     [    0, "preparing"],
     [    3, "grasp_approach"],
     [   56, "lift"],
-    [   92, "cut_approach"],
-    [  131, "post_cut_retract"]
+    [  127, "cut_approach"],
+    [  268, "post_cut_retract"]
     ]
   },
   {
     "episode": "20260712_154802",
-    "reviewed": false,
+    "reviewed": true,
     "excluded": false,
     "frames": 305,
     "note": "",
-    "events": {"grasp_open": 2, "grasp_close": 56, "cut": 210},
+    "events": {"grasp_open": 2, "grasp_close": 56, "cut": 266},
     "marks": [
     [    0, "preparing"],
     [    2, "grasp_approach"],
     [   56, "lift"],
-    [   88, "cut_approach"],
-    [  210, "post_cut_retract"]
+    [   87, "cut_approach"],
+    [  266, "post_cut_retract"]
     ]
   },
   {
