@@ -196,20 +196,30 @@ v1이 찾아둔 grasp 시각(되짚어 올라갈 기준점). 라벨 자체는 �
 564 episodes -> data/step_labels/260712_step_labels_v3.jsonl
 
 phase               seconds   share  episodes
-cut_approach           1877   42.5%       408
-preparing              1072   24.3%       541
-lift                    835   18.9%       452
-grasp_approach          631   14.3%       458
+cut_approach           1522   34.5%       464
+lift                    963   21.8%       527
+grasp_approach          852   19.3%       537
+post_cut_retract        587   13.3%       447
+preparing               492   11.1%       545
 
 event               episodes
-grasp_open               382
-grasp_close              470
-cut                        0
+grasp_close              543
+cut                      447
+grasp_open               277
 ```
 
-`cut`이 0인 것은 **정상입니다.** 절단 여부는 채널에 기록되지 않는 판단이라
-자동으로 찍지 않고 사람이 UI에서 지정합니다. 따라서 `post_cut_retract`도
-검토 전에는 비어 있습니다.
+네 경계 전부가 **두 grip 채널만으로** 나옵니다. 각각은 이미 움직이고 있는 턱의
+임계값 통과 지점이고, 약간의 리드(사람은 동작이 *시작될 때* 찍습니다)가 붙습니다.
+
+| 경계 | 채널 | 통과 | 리드 |
+| --- | --- | --- | --- |
+| `grasp_open` | 왼쪽 | 마지막 상향 30 | 0.08초 전 |
+| `grasp_close` | 왼쪽 | 마지막 하향 35 | 0.30초 전 |
+| `cut_approach` | 오른쪽 | 첫 +10 상승 | — |
+| `cut` | 오른쪽 | 열림 plateau 종료 | 0.43초 전 |
+
+임계값과 리드는 **검토한 198개의 절반으로 맞추고 나머지 절반으로 채점**했습니다.
+학습/홀드아웃이 2%p 내로 일치하므로 외운 값이 아닙니다.
 
 라벨의 정의와 근거는 [`data/step_labels/README.md`](../data/step_labels/README.md)에
 정리되어 있습니다. 요약하면 모든 경계가 **턱이 움직이기 시작하는 순간**입니다.
@@ -218,7 +228,7 @@ cut                        0
 preparing | grasp_approach        왼쪽 턱이 열리기 시작
 grasp_approach | lift             왼쪽 턱이 닫히기 시작
 lift | cut_approach               오른쪽 턱이 열리기 시작
-cut_approach | post_cut_retract   cut  ← 사람이 지정
+cut_approach | post_cut_retract   오른쪽 턱이 닫히기 시작 (= cut)
 ```
 
 라벨은 이 순서를 **절대 역행하지 않습니다**(isotonic DP로 강제).
@@ -284,6 +294,7 @@ ssh -L 8765:127.0.0.1:8765 <계정>@<서버>
 | `space` | 재생 / 정지 |
 | `1`~`5` | 재생헤드 위치에 해당 phase 시작점 찍기 |
 | `q` `w` `e` | `grasp_open` / `grasp_close` / `cut` 찍기 (같은 키 다시 = 해제) |
+| | 자동 라벨이 이미 네 경계를 다 찍어주니, 보통은 어긋난 것만 드래그하면 됩니다 |
 | `x` | 가장 가까운 경계 삭제 |
 | `j` `k` | 이전 / 다음 에피소드 |
 | `r` | 검토 완료(reviewed) 토글 |

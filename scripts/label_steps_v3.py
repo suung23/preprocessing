@@ -39,9 +39,12 @@ v3 changes three things and nothing else:
                  lift | cut_approach          right jaw starts OPENING
                  cut_approach | post_cut_retract   the cut
 
-             The first three are read off the grip channels. The cut is a
-             judgement about tissue rather than a channel reading, so it is
-             left for the reviewer to place; pass --cut advance for a guess.
+             All four are read off the two grip channels. The cut was thought
+             to need a human, but 155 reviewed marks show it is the same shape
+             as the rest: the cutter's grip sits on a plateau and the mark is
+             where that plateau ends, less a fitted lead. Fitted on half the
+             reviewed episodes and scored on the other half it lands a median
+             10 frames out, the same either way.
 
 `lift_interval_t` still records the stretch the hand is genuinely moving after
 the grasp, for anyone who wants the raising separated from the holding.
@@ -239,29 +242,59 @@ def gesture_start(t: np.ndarray, grip: np.ndarray, when: float, max_s: float,
     return float(t[i])
 
 
+def closing_start(board: dict, stuck: float, close_grip: float, lead_s: float,
+                  smooth_s: float, max_s: float) -> float:
+    """When the left jaw starts closing on tissue: the last time it falls
+    through `close_grip` on its way to the close that holds.
+
+    Same shape as `grasp_open`, mirrored, and for the same reason: walking back
+    through the whole fall overshoots when the descent is slow or stepped. The
+    crossing keeps the tail in check -- against 142 reviewed marks the walk-back
+    scores a median 8 frames but a p90 of 70, while this scores a median 12 and
+    a p90 of 28.
+    """
+    t = board["t"]
+    hz = 1.0 / max(float(np.median(np.diff(t))), 1e-6)
+    grip = box(board["grip"][:, None], max(3, int(round(smooth_s * hz))))[:, 0]
+    anchor = min(int(np.searchsorted(t, stuck)), len(t) - 1)
+    pre = grip[:anchor + 1]
+    down = np.flatnonzero((pre[:-1] >= close_grip) & (pre[1:] < close_grip))
+    if not len(down):
+        return gesture_start(t, grip, stuck, max_s, -1)
+    return float(t[int(down[-1]) + 1]) - lead_s
+
+
 def grasp_open(board: dict, before: float | None, open_grip: float,
-               max_s: float) -> tuple[float | None, float | None]:
+               lead_s: float, smooth_s: float) -> tuple[float | None, float | None]:
     """(instant the left jaw starts opening, time from which it is open).
 
-    The two differ on the 80 grasping episodes that were already recording with
-    the jaw open: the opening happened before the clip, so there is no event to
-    report, but `grasp_approach` still covers the clip from its first frame.
-    Reporting an event there would be inventing a frame that was never filmed.
+    The LAST upward crossing of `open_grip` before the grasp closes, less a
+    small fitted lead. Fitted against 170 reviewed marks on half the episodes
+    and scored on the other half it lands a median 3 frames out either way.
+
+    Two earlier tries were much worse, both by trying to be cleverer. Crossing
+    at 55 % put the median 10 frames out because the reviewer marks the rise
+    low down -- their marks sit at grip 25 (p25 16, p75 39) while the jaw is
+    still climbing at ~105 points/s. Walking back from the crossing through the
+    whole rise was worse still, a median 42 frames out, because on a slow or
+    stepped opening the walk runs back past the start of the gesture.
+
+    The two returns differ on the 88 grasping episodes that were already
+    recording with the jaw open: the opening happened before the clip, so there
+    is no event to report, but `grasp_approach` still covers the clip from its
+    first frame. Reporting an event there would invent a frame never filmed.
     """
-    t, grip = board["t"], board["grip"]
+    t = board["t"]
     keep = np.flatnonzero(t < before) if before is not None else np.arange(len(t))
     if len(keep) < 5:
         return None, None
-    tt, gg = t[keep], grip[keep]
+    hz = 1.0 / max(float(np.median(np.diff(t))), 1e-6)
+    tt = t[keep]
+    gg = box(board["grip"][keep][:, None], max(3, int(round(smooth_s * hz))))[:, 0]
     crossings = np.flatnonzero((gg[:-1] < open_grip) & (gg[1:] >= open_grip))
     if not len(crossings):
         return None, (float(tt[0]) if gg[0] >= open_grip else None)
-    # The LAST opening before the grasp is the one that leads into it. On
-    # 114142 the jaw opens at frames 59 and 143 and the reviewer marked the
-    # second; taking the first put the event 129 frames early, the same mistake
-    # `grasp_close_event` makes if it takes the first close instead of the one
-    # that holds.
-    opened = gesture_start(tt, gg, float(tt[int(crossings[-1]) + 1]), max_s, +1)
+    opened = float(tt[int(crossings[-1]) + 1]) - lead_s
     return opened, opened
 
 
@@ -330,6 +363,38 @@ def cutter_opens(right: dict, after: float, gain: float,
     return None
 
 
+def cutter_closes(right: dict, after: float, hi_frac: float, lead_s: float,
+                  smooth_s: float) -> float | None:
+    """The cut: the cutter stops sitting open and starts closing.
+
+    The fourth boundary turns out to be the same shape as the other three, and
+    it is on the grip channel too -- it did not need a human after all. Aligned
+    on 155 reviewed cut marks the cutter's grip sits on a plateau around 79 both
+    before and after the mark and only falls afterwards, and per episode the
+    plateau ends a median 22 frames past it.
+
+    So the cut is the end of that plateau, less a fitted lead. `hi_frac` and
+    `lead_s` were fitted on half the reviewed episodes and scored on the other
+    half: median error 10 frames either way, so the constant is not
+    memorisation.
+    """
+    t = right["t"]
+    keep = np.flatnonzero(t >= after)
+    if len(keep) < 5:
+        return None
+    hz = 1.0 / max(float(np.median(np.diff(t))), 1e-6)
+    grip = box(right["grip"][keep][:, None], max(3, int(round(smooth_s * hz))))[:, 0]
+    peak = float(grip.max())
+    if peak < 30:
+        return None                       # this cutter never opened
+    high = np.flatnonzero(grip >= hi_frac * peak)
+    if len(high) < 2:
+        return None
+    breaks = np.r_[0, np.flatnonzero(np.diff(high) > 1) + 1, len(high)]
+    end = int(high[breaks[1] - 1])        # end of the FIRST plateau
+    return float(t[keep][end]) - lead_s
+
+
 def cut_advance(right: dict, after: float, advance_mm: float,
                 smooth_s: float) -> float | None:
     """The cutter's deepest advance: it stops going in and comes back out.
@@ -378,15 +443,21 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
     # jaw already shut, which is the end of the gesture, not the decision.
     tg = stuck
     if stuck is not None and have_left:
-        tg = gesture_start(left["t"], left["grip"], stuck, a.open_max_s, -1)
-    t_open, open_from = (grasp_open(left, tg, a.open_grip, a.open_max_s)
+        tg = closing_start(left, stuck, a.close_grip, a.close_lead_s,
+                           a.cutter_smooth_s, a.open_max_s)
+    t_open, open_from = (grasp_open(left, tg, a.open_grip, a.open_lead_s,
+                                a.cutter_smooth_s)
                          if have_left else (None, None))
-    # The cut itself is a judgement about tissue, not a channel reading, so it
-    # is left for the reviewer to place unless --cut says otherwise.
-    tc = (cut_advance(right, tg, a.cut_advance_mm, a.smooth_s)
-          if a.cut == "advance" and right is not None and tg is not None else None)
     cut_from = (cutter_opens(right, tg, a.cutter_open_gain, a.cutter_smooth_s)
                 if right is not None and tg is not None else None)
+    tc = None
+    if right is not None and cut_from is not None and a.cut == "derive":
+        tc = cutter_closes(right, cut_from, a.cut_hi_frac, a.cut_lead_s,
+                           a.cutter_smooth_s)
+        if tc is not None and tc <= cut_from:
+            tc = None
+    elif a.cut == "advance" and right is not None and tg is not None:
+        tc = cut_advance(right, tg, a.cut_advance_mm, a.smooth_s)
 
 
     labels = np.full(n, "preparing", object)
@@ -460,8 +531,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="re-find the grasp, or reuse v1's first sticking close")
     p.add_argument("--grasp-hold-ratio", type=float, default=0.3,
                    help="a close counts once held this fraction of the longest one")
-    p.add_argument("--open-grip", type=float, default=55.0,
-                   help="grip %% the jaw must rise through to count as opened")
+    p.add_argument("--open-grip", type=float, default=30.0,
+                   help="grip %% the left jaw rises through as it opens (fitted)")
+    p.add_argument("--open-lead-s", type=float, default=0.08,
+                   help="the mark sits this far before that crossing (fitted)")
+    p.add_argument("--close-grip", type=float, default=35.0,
+                   help="grip %% the left jaw falls through as it closes (fitted)")
+    p.add_argument("--close-lead-s", type=float, default=0.30,
+                   help="the mark sits this far before that crossing (fitted)")
     p.add_argument("--open-max-s", type=float, default=3.0,
                    help="longest run still read as one jaw gesture")
     p.add_argument("--cut-advance-mm", type=float, default=12.0,
@@ -470,8 +547,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="smoothing for the cutter grip; its rises are small")
     p.add_argument("--cutter-open-gain", type=float, default=10.0,
                    help="grip points a rise must gain to be the cutter opening")
-    p.add_argument("--cut", choices=("manual", "advance"), default="manual",
-                   help="leave the cut to the reviewer, or guess it from the advance")
+    p.add_argument("--cut", choices=("derive", "manual", "advance"),
+                   default="derive",
+                   help="where the cut comes from: the cutter closing, nowhere, "
+                        "or the old deepest-advance guess")
+    p.add_argument("--cut-hi-frac", type=float, default=0.6,
+                   help="share of peak grip that counts as the cutter sitting open")
+    p.add_argument("--cut-lead-s", type=float, default=0.43,
+                   help="the mark sits this far before the plateau ends (fitted)")
     p.add_argument("--free-flow", dest="one_way", action="store_false",
                    help="allow labels to run backwards along ORDER (default: not)")
     return p
@@ -513,9 +596,12 @@ def main() -> int:
                         if a.one_way else False),
             "smooth_s": a.smooth_s, "move_hi_mm_s": a.move_hi,
             "move_lo_mm_s": a.move_lo, "dwell_s": a.dwell_s,
-            "open_grip": a.open_grip, "open_max_s": a.open_max_s,
+            "open_grip": a.open_grip, "open_lead_s": a.open_lead_s,
+            "close_grip": a.close_grip, "close_lead_s": a.close_lead_s,
+            "open_max_s": a.open_max_s,
             "cut_advance_mm": a.cut_advance_mm,
             "cutter_open_gain": a.cutter_open_gain,
+            "cut_hi_frac": a.cut_hi_frac, "cut_lead_s": a.cut_lead_s,
             "cutter_smooth_s": a.cutter_smooth_s, "cut": a.cut,
             "stationary_s": a.stationary_s,
             "min_displacement_mm": a.min_displacement_mm,
