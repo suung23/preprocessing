@@ -24,6 +24,7 @@ rather than a nominal fps.
     space       play/pause                    x    delete the nearest boundary
     j / k       previous / next episode       r    toggle reviewed
     d           exclude this episode          next-x  cycle the excluded ones
+    g           next episode missing an event (they are also sorted to the front)
 
 Every edit saves itself. Excluded episodes stay listed and stay editable, so a
 rejection can be looked at again; only `manual_labels.py apply` drops them.
@@ -46,7 +47,9 @@ from urllib.parse import unquote
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from label_steps_v3 import EVENTS, ORDER, read_board, speed_of         # noqa: E402
+from label_steps_v3 import (                                            # noqa: E402
+    EVENTS, EVENT_BOUNDARY, ORDER, read_board, speed_of,
+)
 from manual_labels import (                                            # noqa: E402
     dump_manual, events_of, load_manual, load_rows, marks_of, validate,
 )
@@ -75,6 +78,7 @@ b.chip{display:inline-block;width:9px;height:9px;border-radius:2px;margin:0 5px 
   <span id=frame class=dim></span>
   <span style=flex:1></span>
   <span id=counts class=dim></span>
+  <button id=nextGap title="next episode missing an event">next !</button>
   <button id=nextExcluded>next ✗</button>
   <button id=exclude>exclude episode</button>
   <span id=status class=dim></span>
@@ -90,7 +94,7 @@ b.chip{display:inline-block;width:9px;height:9px;border-radius:2px;margin:0 5px 
     (the boundary follows)
     &nbsp;·&nbsp; <kbd>x</kbd> delete nearest &nbsp;·&nbsp; <kbd>space</kbd> play
     &nbsp;·&nbsp; <kbd>j</kbd><kbd>k</kbd> episode &nbsp;·&nbsp; <kbd>r</kbd> reviewed
-    &nbsp;·&nbsp; <kbd>d</kbd> exclude
+    &nbsp;·&nbsp; <kbd>d</kbd> exclude &nbsp;·&nbsp; <kbd>g</kbd> next missing event
   </div>
 </main>
 <script>
@@ -109,16 +113,31 @@ const at = () => video.duration ? Math.min(N() - 1,
 const seek = f => { if (!video.duration) return;
     video.currentTime = (Math.max(0, Math.min(N() - 1, f)) + 0.5) / N() * video.duration; };
 
-const tag = e => e.excluded ? '✗' : e.reviewed ? '✓' : '·';
-const optionText = e => `${tag(e)} ${e.episode} (${e.frames}f)`;
+const tag = e => e.excluded ? '✗' : e.reviewed ? '✓'
+               : (e.gaps && e.gaps.length) ? '!' : '·';
+const optionText = e => `${tag(e)} ${e.episode} (${e.frames}f)`
+  + ((e.gaps && e.gaps.length && !e.reviewed) ? '  missing ' + e.gaps.join(', ') : '');
 
 // Excluded episodes stay in the list and stay editable -- rejecting one is a
 // judgement to be looked at again, not a delete. Only `apply` drops them.
+const isGap = e => e.gaps && e.gaps.length && !e.reviewed && !e.excluded;
+
 function renderCounts(){
   const done = list.filter(e => e.reviewed && !e.excluded).length;
   const out = list.filter(e => e.excluded).length;
-  $('#counts').textContent = `${done} ✓   ${out} ✗`;
+  const gap = list.filter(isGap).length;
+  $('#counts').textContent = `${done} ✓   ${out} ✗   ${gap} !`;
   $('#nextExcluded').style.display = out ? '' : 'none';
+  $('#nextGap').style.display = gap ? '' : 'none';
+}
+
+// A missing event is the one thing here that cannot be derived, so it gets its
+// own walk: g steps to the next episode that is short one.
+function gotoGap(){
+  const pending = list.filter(isGap);
+  if (!pending.length) return;
+  const here = pending.findIndex(e => e.episode === ep);
+  load(pending[(here + 1) % pending.length].episode);
 }
 
 function gotoExcluded(){
@@ -146,6 +165,8 @@ async function load(name){
   ep = name; $('#episode').value = ep;
   S = await (await fetch('/api/episode/' + ep)).json();
   $('#exclude').textContent = S.excluded ? 'excluded — restore' : 'exclude episode';
+  if (S.gaps && S.gaps.length && !S.reviewed)
+    say('no ' + S.gaps.map(g => g + ' — place it and the boundary follows').join('; '), true);
   if (S.ready) { video.src = '/proxy/' + ep + '.mp4'; video.load(); say(''); }
   else { video.removeAttribute('src'); video.load();   // else the last frame stays up
          say('building this clip… (about a minute, once)'); waitForProxy(name); }
@@ -339,6 +360,7 @@ addEventListener('mousemove', e => {
 addEventListener('mouseup', () => { drag = null; });
 $('#exclude').onclick = toggleExcluded;
 $('#nextExcluded').onclick = gotoExcluded;
+$('#nextGap').onclick = gotoGap;
 
 $('#episode').onchange = e => load(e.target.value);
 
@@ -353,6 +375,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'k') load(list[Math.min(list.length - 1, i + 1)].episode);
   else if (e.key === 'r'){ S.reviewed = !S.reviewed; save(); draw(); }
   else if (e.key === 'd') toggleExcluded();
+  else if (e.key === 'g') gotoGap();
   else if (e.key === 'x'){ const n = nearest(at());
     if (n > 0) edit(() => { bindEvent(S.marks[n][1], null); S.marks.splice(n, 1); }); }
   else if (EVENT_KEYS.includes(e.key)){             // press again to clear it
@@ -463,13 +486,32 @@ class Store:
             with self.lock:
                 self.pending.discard(episode)
 
+    def gaps(self, episode: str) -> list[str]:
+        """Events the derivation could not place, where a board was recorded.
+
+        An episode with no MCU file for a board can carry no events at all and
+        is not a gap a reviewer can close -- there is no channel to read.
+        """
+        row = self.rows[episode]
+        boards = row.get("boards") or {}
+        if not (boards.get("left") and boards.get("right")):
+            return []
+        return [e for e in EVENTS if row.get("events", {}).get(e) is None]
+
     def entries(self) -> list[dict]:
         return load_manual(self.manual_path) if self.manual_path.exists() else []
 
     def order(self) -> list[str]:
-        """Manual-file episodes first, in their own order, then the rest."""
+        """Manual-file episodes, then the ones with a gap, then the rest.
+
+        A missing event is the one thing in this dataset that needs a person, so
+        it goes where a person will reach it rather than 400 episodes down.
+        """
         listed = [e["episode"] for e in self.entries() if e["episode"] in self.rows]
-        return listed + [k for k in sorted(self.rows) if k not in set(listed)]
+        seen = set(listed)
+        gapped = [k for k in sorted(self.rows) if k not in seen and self.gaps(k)]
+        rest = [k for k in sorted(self.rows) if k not in seen and k not in set(gapped)]
+        return listed + gapped + rest
 
     def entry(self, episode: str) -> dict:
         for e in self.entries():
@@ -511,6 +553,7 @@ class Store:
                     reviewed=bool(entry.get("reviewed")),
                     excluded=bool(entry.get("excluded")),
                     derived=marks_of(row), derived_events=events_of(row),
+                    gaps=self.gaps(episode),
                     ready=self.want_proxy(episode, ahead=True))
 
 
@@ -585,7 +628,8 @@ def handler(store: Store):
                 entries = {e["episode"]: e for e in store.entries()}
                 self.json([dict(episode=k, frames=int(store.rows[k]["frames"]),
                                 reviewed=bool(entries.get(k, {}).get("reviewed")),
-                                excluded=bool(entries.get(k, {}).get("excluded")))
+                                excluded=bool(entries.get(k, {}).get("excluded")),
+                                gaps=store.gaps(k))
                            for k in store.order()])
             elif (m := re.fullmatch(r"/api/episode/(\S+)", path)) and self.known(m.group(1)):
                 self.json(store.state(m.group(1)))

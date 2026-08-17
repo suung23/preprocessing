@@ -405,6 +405,34 @@ python3 label_steps_v3.py --help
 
 ---
 
+## 6b. 이벤트가 빠진 에피소드 처리
+
+`grasp_open`, `grasp_close`, `cut`은 각각 phase 경계이므로, 하나가 비어 있으면
+그 phase도 없습니다. 어느 에피소드가 왜 비었는지 이름으로 뽑습니다.
+
+```bash
+python3 list_gaps.py --root $ROOT \
+  --labels data/step_labels/260712_step_labels_v3.jsonl \
+  --manual data/step_labels/260712_manual.json
+```
+
+세 부류로 갈라줍니다.
+
+| 부류 | 뜻 | 할 일 |
+| --- | --- | --- |
+| **missed** | 채널에 그 순간이 보이는데 규칙이 못 찾음 | **UI에서 손으로 찍으세요** |
+| not in the clip | 채널은 있는데 턱이 실제로 그 동작을 안 함 | 그냥 두거나, 시술이 없었으면 제외 |
+| no MCU file | 두 보드 중 하나가 녹화되지 않음 | 읽을 채널이 없으니 **제외**하세요 |
+
+결과는 `data/step_labels/260712_gaps.json`에도 저장되고, UI가 같은 목록을 씁니다.
+
+UI에서는 이렇게 보입니다.
+
+- 결측 에피소드는 목록에서 **`!` 표시**가 붙고 **검토분 바로 다음으로 정렬**됩니다
+- 헤더의 **`next !` 버튼** 또는 **`g` 키**로 결측만 순회합니다
+- 그 에피소드를 열면 상단에 `no grasp_close — place it and the boundary follows`가 뜹니다
+- `q`/`w`/`e`로 찍으면 **경계가 같이 생깁니다** (이벤트 = 경계)
+
 ## 7. 최종 파일 만들기
 
 ```bash
@@ -514,6 +542,7 @@ pytest tests/ -q
 | `label_steps_v3.py` | 채널에서 라벨 자동 생성. 영상 불필요. **유일한 구현입니다** |
 | `label_ui.py` | 브라우저 UI. 경계·이벤트를 손으로 수정, 자동 저장 |
 | `manual_labels.py` | `seed` / `check` / `score` / `tune` / `apply` |
+| `list_gaps.py` | 이벤트가 빠진 에피소드를 이유별로 분류해서 이름을 뽑습니다 |
 | `visualize_step_labels.py` | 라벨을 영상에 얹어 mp4로 렌더 (검토용 영상) |
 | `data/step_labels/README.md` | 라벨의 정의, 근거, 신뢰도, 알려진 한계 |
 

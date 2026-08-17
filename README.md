@@ -10,7 +10,7 @@ claims about that dataset; what consumes them is not its concern.
 
 ## Run these
 
-The four files at the top of the tree are the step-label pipeline. They need
+The files at the top of the tree are the step-label pipeline. They need
 `numpy` and `h5py`; the UI also needs `ffmpeg`. Nothing else.
 
 ```bash
@@ -31,6 +31,11 @@ python3 manual_labels.py score --root $ROOT \
     --src data/step_labels/260712_step_labels.jsonl \
     --manual data/step_labels/260712_manual.json
 
+# 3b. which episodes are missing an event, and why
+python3 list_gaps.py --root $ROOT \
+    --labels data/step_labels/260712_step_labels_v3.jsonl \
+    --manual data/step_labels/260712_manual.json
+
 # 4. merge the two into the file downstream reads
 python3 manual_labels.py apply \
     --labels data/step_labels/260712_step_labels_v3.jsonl \
@@ -43,6 +48,7 @@ python3 manual_labels.py apply \
 | [`label_steps_v3.py`](label_steps_v3.py) | derives every phase boundary from the two grip channels and the cutter's insertion depth |
 | [`label_ui.py`](label_ui.py) | local browser UI: drag boundaries and event pins, auto-saving |
 | [`manual_labels.py`](manual_labels.py) | `seed` · `check` · `score` · `tune` · `apply` |
+| [`list_gaps.py`](list_gaps.py) | names the episodes missing an event, and separates the ones worth reviewing from the ones with no recording |
 | [`visualize_step_labels.py`](visualize_step_labels.py) | renders labels over the video as an mp4 |
 
 > **처음 오신 분은 [docs/step-labels-onboarding.ko.md](docs/step-labels-onboarding.ko.md)

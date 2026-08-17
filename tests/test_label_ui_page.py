@@ -103,6 +103,19 @@ reset();
 bindEvent('lift', 470);
 ok(S.events.grasp_close === 470, 'moving a boundary moves its event');
 
+// a missing event is what the gap walk looks for
+list = [{episode:'a', reviewed:false, excluded:false, gaps:['cut'], frames:100},
+        {episode:'b', reviewed:true,  excluded:false, gaps:['cut'], frames:100},
+        {episode:'c', reviewed:false, excluded:true,  gaps:['cut'], frames:100},
+        {episode:'d', reviewed:false, excluded:false, gaps:[],      frames:100}];
+ok(list.filter(isGap).length === 1, 'only unreviewed, unexcluded gaps count');
+ok(isGap(list[0]) && !isGap(list[1]) && !isGap(list[2]) && !isGap(list[3]),
+   'reviewed, excluded and complete episodes are not gaps');
+ok(tag(list[0]) === '!' && tag(list[1]) === '✓' && tag(list[2]) === '✗'
+   && tag(list[3]) === '·', 'the list marks each state distinctly');
+ok(optionText(list[0]).includes('missing cut'), 'the option says what is missing');
+ok(!optionText(list[1]).includes('missing'), 'a reviewed episode is not nagged about');
+
 reset();
 toggleExcluded();
 ok(S.excluded === true, 'exclude toggles on');
