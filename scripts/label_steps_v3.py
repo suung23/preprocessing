@@ -39,12 +39,11 @@ v3 changes three things and nothing else:
                  lift | cut_approach          right jaw starts OPENING
                  cut_approach | post_cut_retract   the cut
 
-             All four are read off the two grip channels. The cut was thought
-             to need a human, but 155 reviewed marks show it is the same shape
-             as the rest: the cutter's grip sits on a plateau and the mark is
-             where that plateau ends, less a fitted lead. Fitted on half the
-             reviewed episodes and scored on the other half it lands a median
-             10 frames out, the same either way.
+             The first three are threshold crossings on the two grip channels.
+             The cut is the cutter's DEEPEST ADVANCE on its insertion depth --
+             the grip marks it too, but four times worse when it is wrong.
+             Every constant is fitted on half the 198 reviewed episodes and
+             scored on the other half.
 
 `lift_interval_t` still records the stretch the hand is genuinely moving after
 the grasp, for anyone who wants the raising separated from the holding.
@@ -363,66 +362,32 @@ def cutter_opens(right: dict, after: float, gain: float,
     return None
 
 
-def cutter_closes(right: dict, after: float, hi_frac: float, lead_s: float,
-                  smooth_s: float) -> float | None:
-    """The cut: the cutter stops sitting open and starts closing.
+def cut_deepest(right: dict, after: float, lead_s: float,
+                smooth_s: float) -> float | None:
+    """The cut: the cutter at its deepest advance, less a fitted lead.
 
-    The fourth boundary turns out to be the same shape as the other three, and
-    it is on the grip channel too -- it did not need a human after all. Aligned
-    on 155 reviewed cut marks the cutter's grip sits on a plateau around 79 both
-    before and after the mark and only falls afterwards, and per episode the
-    plateau ends a median 22 frames past it.
+    This is the one boundary that is NOT on a grip channel. The cutter's grip
+    also marks it -- it sits on an open plateau and that plateau ends a median
+    22 frames past the reviewer's mark -- and on 154 reviewed marks the two
+    signals score almost the same in the middle, grip a median 10 frames out
+    against insertion's 12. The tails decide it:
 
-    So the cut is the end of that plateau, less a fitted lead. `hi_frac` and
-    `lead_s` were fitted on half the reviewed episodes and scored on the other
-    half: median error 10 frames either way, so the constant is not
-    memorisation.
+        signal              median   mean   p95   worst
+        grip plateau end        10 f   33 f  48 f   812 f
+        insertion argmax        12 f   18 f  43 f   178 f
+
+    The grip plateau is 4.6x worse when it is wrong, because a cutter that
+    opens and half-closes several times has no single plateau. An extremum
+    needs no threshold and cannot be fooled that way.
     """
     t = right["t"]
     keep = np.flatnonzero(t >= after)
     if len(keep) < 5:
         return None
     hz = 1.0 / max(float(np.median(np.diff(t))), 1e-6)
-    grip = box(right["grip"][keep][:, None], max(3, int(round(smooth_s * hz))))[:, 0]
-    peak = float(grip.max())
-    if peak < 30:
-        return None                       # this cutter never opened
-    high = np.flatnonzero(grip >= hi_frac * peak)
-    if len(high) < 2:
-        return None
-    breaks = np.r_[0, np.flatnonzero(np.diff(high) > 1) + 1, len(high)]
-    end = int(high[breaks[1] - 1])        # end of the FIRST plateau
-    return float(t[keep][end]) - lead_s
-
-
-def cut_advance(right: dict, after: float, advance_mm: float,
-                smooth_s: float) -> float | None:
-    """The cutter's deepest advance: it stops going in and comes back out.
-
-    Read off the cutter's own insertion depth, which is the axis it advances
-    and retreats along. Checked against the two hand-reviewed episodes the peak
-    lands within 0.5 s and 0.02 s of where the reviewer put the cut.
-
-    The distance between the two tools' `rcm_position` was tried first and is
-    wrong: at both reviewed cut frames that gap sits among its WIDEST values
-    (rank 234/312 and 419/425), so the tools' closest approach is not what the
-    reviewer is marking.
-
-    No retreat is required. In one reviewed episode the peak is the last frame
-    of the clip -- the cutter never came back on camera and the cut was marked
-    anyway, because the deepest point is the event even when the recording
-    stops before the withdrawal.
-    """
-    t = right["t"]
-    keep = np.flatnonzero(t >= after)
-    if len(keep) < 20:
-        return None
-    hz = 1.0 / max(float(np.median(np.diff(t))), 1e-6)
     depth = box(right["dist"][keep][:, None], max(3, int(round(smooth_s * hz))))[:, 0]
-    peak = int(np.argmax(depth))
-    if not peak or float(depth[peak] - depth[:peak + 1].min()) < advance_mm:
-        return None
-    return float(t[keep][peak])
+    return float(t[keep][int(np.argmax(depth))]) - lead_s
+
 
 
 def label_episode(row: dict, left: dict | None, right: dict | None,
@@ -452,12 +417,9 @@ def label_episode(row: dict, left: dict | None, right: dict | None,
                 if right is not None and tg is not None else None)
     tc = None
     if right is not None and cut_from is not None and a.cut == "derive":
-        tc = cutter_closes(right, cut_from, a.cut_hi_frac, a.cut_lead_s,
-                           a.cutter_smooth_s)
+        tc = cut_deepest(right, cut_from, a.cut_lead_s, a.cutter_smooth_s)
         if tc is not None and tc <= cut_from:
             tc = None
-    elif a.cut == "advance" and right is not None and tg is not None:
-        tc = cut_advance(right, tg, a.cut_advance_mm, a.smooth_s)
 
 
     labels = np.full(n, "preparing", object)
@@ -541,20 +503,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="the mark sits this far before that crossing (fitted)")
     p.add_argument("--open-max-s", type=float, default=3.0,
                    help="longest run still read as one jaw gesture")
-    p.add_argument("--cut-advance-mm", type=float, default=12.0,
-                   help="the cutter must advance this far to count as a cut")
     p.add_argument("--cutter-smooth-s", type=float, default=0.15,
                    help="smoothing for the cutter grip; its rises are small")
     p.add_argument("--cutter-open-gain", type=float, default=10.0,
                    help="grip points a rise must gain to be the cutter opening")
-    p.add_argument("--cut", choices=("derive", "manual", "advance"),
-                   default="derive",
-                   help="where the cut comes from: the cutter closing, nowhere, "
-                        "or the old deepest-advance guess")
-    p.add_argument("--cut-hi-frac", type=float, default=0.6,
-                   help="share of peak grip that counts as the cutter sitting open")
-    p.add_argument("--cut-lead-s", type=float, default=0.43,
-                   help="the mark sits this far before the plateau ends (fitted)")
+    p.add_argument("--cut", choices=("derive", "manual"), default="derive",
+                   help="derive the cut from the cutter's advance, or leave it blank")
+    p.add_argument("--cut-lead-s", type=float, default=0.33,
+                   help="the mark sits this far before the deepest advance (fitted)")
     p.add_argument("--free-flow", dest="one_way", action="store_false",
                    help="allow labels to run backwards along ORDER (default: not)")
     return p
@@ -599,9 +555,8 @@ def main() -> int:
             "open_grip": a.open_grip, "open_lead_s": a.open_lead_s,
             "close_grip": a.close_grip, "close_lead_s": a.close_lead_s,
             "open_max_s": a.open_max_s,
-            "cut_advance_mm": a.cut_advance_mm,
             "cutter_open_gain": a.cutter_open_gain,
-            "cut_hi_frac": a.cut_hi_frac, "cut_lead_s": a.cut_lead_s,
+            "cut_lead_s": a.cut_lead_s,
             "cutter_smooth_s": a.cutter_smooth_s, "cut": a.cut,
             "stationary_s": a.stationary_s,
             "min_displacement_mm": a.min_displacement_mm,

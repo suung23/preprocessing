@@ -196,27 +196,31 @@ v1이 찾아둔 grasp 시각(되짚어 올라갈 기준점). 라벨 자체는 �
 564 episodes -> data/step_labels/260712_step_labels_v3.jsonl
 
 phase               seconds   share  episodes
-cut_approach           1522   34.5%       464
+cut_approach           1823   41.3%       464
 lift                    963   21.8%       527
 grasp_approach          852   19.3%       537
-post_cut_retract        587   13.3%       447
 preparing               492   11.1%       545
+post_cut_retract        286    6.5%       463
 
 event               episodes
 grasp_close              543
-cut                      447
+cut                      463
 grasp_open               277
 ```
 
 네 경계 전부가 **두 grip 채널만으로** 나옵니다. 각각은 이미 움직이고 있는 턱의
 임계값 통과 지점이고, 약간의 리드(사람은 동작이 *시작될 때* 찍습니다)가 붙습니다.
 
-| 경계 | 채널 | 통과 | 리드 |
+| 경계 | 채널 | 규칙 | 리드 |
 | --- | --- | --- | --- |
-| `grasp_open` | 왼쪽 | 마지막 상향 30 | 0.08초 전 |
-| `grasp_close` | 왼쪽 | 마지막 하향 35 | 0.30초 전 |
-| `cut_approach` | 오른쪽 | 첫 +10 상승 | — |
-| `cut` | 오른쪽 | 열림 plateau 종료 | 0.43초 전 |
+| `grasp_open` | 왼쪽 grip | 마지막 상향 30 통과 | 0.08초 전 |
+| `grasp_close` | 왼쪽 grip | 마지막 하향 35 통과 | 0.30초 전 |
+| `cut_approach` | 오른쪽 grip | 첫 +10 상승 | — |
+| `cut` | 오른쪽 **삽입 깊이** | 최대 전진점 | 0.33초 전 |
+
+`cut`만 grip이 아니라 삽입 깊이입니다. grip으로도 잡히지만 최악 오차가
+812프레임 대 178프레임으로 4.6배 나쁩니다 — 커터가 여러 번 열고 반쯤 닫는
+에피소드에서는 plateau가 하나로 잡히지 않기 때문입니다.
 
 임계값과 리드는 **검토한 198개의 절반으로 맞추고 나머지 절반으로 채점**했습니다.
 학습/홀드아웃이 2%p 내로 일치하므로 외운 값이 아닙니다.
@@ -489,7 +493,7 @@ pytest tests/ -q
 
 | 파일 | 하는 일 |
 | --- | --- |
-| `scripts/label_steps_v3.py` | 채널에서 라벨 자동 생성. 영상 불필요 |
+| `scripts/label_steps_v3.py` | 채널에서 라벨 자동 생성. 영상 불필요. **유일한 구현입니다** |
 | `scripts/label_ui.py` | 브라우저 UI. 경계·이벤트를 손으로 수정, 자동 저장 |
 | `scripts/manual_labels.py` | `seed` / `check` / `score` / `tune` / `apply` |
 | `scripts/visualize_step_labels.py` | 라벨을 영상에 얹어 mp4로 렌더 (검토용 영상) |

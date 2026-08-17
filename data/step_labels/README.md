@@ -25,7 +25,7 @@ each — rather than phases of their own.
 
         grasp_open     the left jaw starts opening
         grasp_close    the left jaw starts closing on tissue
-        cut            the cutter stops sitting open and starts closing
+        cut            the cutter at its deepest advance
 
 Every phase boundary is an instant of a jaw starting to move, and an event is
 when the tool STARTS moving, not when it arrives:
@@ -35,16 +35,21 @@ when the tool STARTS moving, not when it arrives:
     lift | cut_approach               right jaw starts OPENING
     cut_approach | post_cut_retract   the cut
 
-All four come off the two grip channels and nothing else. Each is a threshold
-crossing on a jaw that is already moving, with a small lead — the reviewer marks
-the gesture as it starts, not where it arrives:
+Three come off the grip channels as threshold crossings on a jaw that is
+already moving, with a small lead — the reviewer marks a gesture as it starts,
+not where it arrives. The fourth is an extremum, which needs no threshold:
 
-    boundary        channel   crossing              lead
-    grasp_open      left      last up through 30     0.08 s before
-    grasp_close     left      last down through 35   0.30 s before
-    cut_approach    right     first rise of +10      —
-    cut             right     end of the open        0.43 s before
-                              plateau (0.6 × peak)
+    boundary        channel              rule                   lead
+    grasp_open      left grip            last up through 30     0.08 s before
+    grasp_close     left grip            last down through 35   0.30 s before
+    cut_approach    right grip           first rise of +10      —
+    cut             right insertion      deepest advance        0.33 s before
+
+The cutter's grip marks the cut too, and in the middle of the distribution it is
+marginally better — a median 10 frames out against insertion's 12. Its tail is
+what rules it out: mean 33 frames against 18, worst 812 against 178. A cutter
+that opens and half-closes several times has no single plateau to find, while an
+extremum cannot be fooled that way.
 
 Every threshold and lead above was fitted on half the reviewed episodes and
 scored on the other half; see *Measured against hand labels*. The v1 sticking
@@ -89,22 +94,24 @@ Motion is the 3-D speed of `rcm_position`, box-smoothed over 0.25 s and read
 through a Schmitt trigger (on above 5 mm/s, off below 3; the noise floor is
 ~2 mm/s) with a 0.15 s debounce.
 
-Produced by `scripts/label_steps_v3.py`. Hand corrections go through
+Produced by `scripts/label_steps_v3.py`, which is the only implementation —
+a second one under `src/rosota_preprocess/channel_events.py` was folded into it
+and removed. Hand corrections go through
 `scripts/label_ui.py` (a local web UI) or `scripts/manual_labels.py` (CLI),
 both writing `260712_manual.json` under the same one-way rule.
 
 ## Coverage
 
     phase              seconds   share   episodes
-    cut_approach          1522   34.5 %       464
+    cut_approach          1823   41.3 %       464
     lift                   963   21.8 %       527
     grasp_approach         852   19.3 %       537
-    post_cut_retract       587   13.3 %       447
     preparing              492   11.1 %       545
+    post_cut_retract       286    6.5 %       463
 
     event            episodes
     grasp_close           543
-    cut                   447
+    cut                   463
     grasp_open            277
 
 `grasp_open` is missing where the clip was already recording with the jaw open —
@@ -148,11 +155,9 @@ size instead (`--cutter-open-gain`), and on 112042 the whole channel spans only
 32–46 and no opening is found at all. Seven episodes is still a thin basis —
 review more and re-run `manual_labels.py score`.
 
-DERIVED, BUT STILL NOT PROOF OF A CUT. `cut` is where the cutter stops sitting
-open and starts to close. Aligned on 155 reviewed marks the cutter's grip sits
-on a plateau around 79 both before and after the mark and only falls afterwards,
-a median 22 frames later, so the mark is the start of that fall. Whether tissue
-was actually divided at that instant is not something these channels record.
+DERIVED, BUT STILL NOT PROOF OF A CUT. `cut` is the cutter's deepest advance.
+Whether tissue was actually divided at that instant is not something these
+channels record.
 
 `lift` runs to `cut_approach` or to the end of the episode, so raising, holding
 and any re-manipulation are one label. Use `lift_interval_t` to separate the
