@@ -1,0 +1,18 @@
+{
+ "session": "260830",
+ "note": "보드가 팔을 옮겨 다녔으므로 매핑은 구간별이다. 근거: 술기 순서(그래스퍼가 먼저 열고 닫힌 뒤 커터가 열린다)에 따른 grip 전환 시점. 그래스퍼는 에피소드 7%에서 열려 25%에서 닫히고, 커터는 35%에서 열려 55%에서 닫힌다 - 두 집단은 겹치지 않는다. muon-1=커터는 20260830_204925(3.16s)/203856(3.87s) 영상으로 직접 확인했다.",
+ "arms": {"grasper": "left", "cutter": "right"},
+ "sections": [
+  {"id": "S1",  "from": "131300", "to": "141759", "grasper": "board-11-l1x", "cutter": "muon-1",       "evidence": "timing"},
+  {"id": "S2",  "from": "142000", "to": "145959", "grasper": "board-12-l1x", "cutter": "muon-1",       "evidence": "timing"},
+  {"id": "S3",  "from": "153000", "to": "171859", "grasper": "board-11-l1x", "cutter": "board-10-l1x", "evidence": "timing"},
+  {"id": "S4",  "from": "175400", "to": "190459", "grasper": "board-12-l1x", "cutter": "muon-1",       "evidence": "timing"},
+  {"id": "S5",  "from": "190600", "to": "191959", "grasper": "board-11-l1x", "cutter": "board-10-l1x", "evidence": "timing"},
+  {"id": "S6",  "from": "192200", "to": "201459", "grasper": "board-12-l1x", "cutter": "muon-1",       "evidence": "timing"},
+  {"id": "S7",  "from": "201500", "to": "202159", "grasper": "board-11-l1x", "cutter": "muon-1",       "evidence": "timing"},
+  {"id": "S8",  "from": "202200", "to": "202859", "grasper": "board-12-l1x", "cutter": "muon-1",       "evidence": "timing"},
+  {"id": "S9",  "from": "202900", "to": "203759", "grasper": "board-11-l1x", "cutter": "muon-1",       "evidence": "timing"},
+  {"id": "S10", "from": "203800", "to": "210459", "grasper": "board-10-l1x", "cutter": "muon-1",       "evidence": "video+timing"},
+  {"id": "S11", "from": "211000", "to": "211259", "grasper": null, "cutter": null, "evidence": "excluded: UWB"}
+ ]
+}

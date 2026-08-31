@@ -75,6 +75,59 @@ RANK = {step: i for i, step in enumerate(ORDER)}
 
 EVENTS = ("grasp_open", "grasp_close", "cut")
 
+# The review UI reads its palette and its clip location off whichever taxonomy
+# module it was pointed at, so a second session can be reviewed in the same UI
+# without either one knowing about the other.
+COLORS = {"preparing": "#6b7280", "grasp_approach": "#3b82f6", "lift": "#f59e0b",
+          "cut_approach": "#06b6d4", "post_cut_retract": "#8b5cf6"}
+EVENT_COLORS = {"grasp_open": "#38bdf8", "grasp_close": "#fde047", "cut": "#fb7185"}
+
+# Which arm each boundary is read from, in this session's own naming.
+LEFT_KEY, RIGHT_KEY = "4_left_gripper", "5_right_cutter"
+
+# What `tune` may search, and over what. It lives beside the parser it has to
+# agree with: the previous copy sat in `manual_labels` and had drifted, naming
+# two v1/v2 knobs (`cut_advance_mm`, `cut_approach_frac`) that no longer exist,
+# so any grid search raised before it ran.
+#
+# Only the constants the docstrings call fitted are here. The smoothing windows
+# and the Schmitt levels were measured against the noise floor rather than
+# against a reviewer, and searching them fits the search to the review set.
+TUNE_GRID = {
+    "open_grip":        [25.0, 30.0, 35.0, 45.0, 55.0],
+    "open_lead_s":      [0.0, 0.08, 0.16, 0.25],
+    "close_grip":       [25.0, 30.0, 35.0, 40.0, 45.0],
+    "close_lead_s":     [0.15, 0.22, 0.30, 0.40, 0.50],
+    "closed_grip":      [15.0, 20.0, 25.0, 30.0],
+    "grasp_hold_ratio": [0.2, 0.3, 0.4, 0.5],
+    "cutter_open_gain": [5.0, 8.0, 10.0, 14.0, 20.0],
+    "cut_lead_s":       [0.16, 0.25, 0.33, 0.45],
+}
+
+KNOB_BOUNDARY = {
+    "open_grip": "grasp_approach", "open_lead_s": "grasp_approach",
+    "close_grip": "lift", "close_lead_s": "lift", "closed_grip": "lift",
+    "grasp_hold_ratio": "lift",
+    "cutter_open_gain": "cut_approach", "cut_lead_s": "post_cut_retract",
+}
+
+
+# 260712's clips are 4K 10-bit HEVC and no browser will play one, so each is
+# transcoded once to a small H.264 proxy and cached.
+NEEDS_PROXY = True
+
+
+def clip_path(root, episode: str, row: dict | None = None):
+    """The source video a proxy is transcoded from."""
+    return root / "Blackmagic" / f"episode_hyperdeck_{episode}.mp4"
+
+
+def derive_row(root, row: dict) -> dict:
+    """Whatever `label_episode` needs beyond the stored row. Here, nothing:
+    this labeller reads its timeline out of the row's own first and last
+    stamps."""
+    return row
+
 # Each event IS the frame a phase begins on. One table, so the labeller, the CLI
 # and the UI cannot drift apart on which boundary an event names.
 EVENT_BOUNDARY = {"grasp_open": "grasp_approach",
@@ -180,8 +233,9 @@ def lift_end(board: dict, mv: np.ndarray, start: float, limit: float,
     return float(t[valid[-1]])
 
 
-def one_way(labels: np.ndarray, pinned: np.ndarray) -> np.ndarray | None:
-    """Cheapest relabelling that never moves backwards along ORDER.
+def one_way(labels: np.ndarray, pinned: np.ndarray,
+            order: tuple[str, ...] = ORDER) -> np.ndarray | None:
+    """Cheapest relabelling that never moves backwards along `order`.
 
     Isotonic regression on the FSM rank, by exact DP: the returned sequence is
     non-decreasing and disagrees with the per-frame reading on as few frames as
@@ -194,8 +248,9 @@ def one_way(labels: np.ndarray, pinned: np.ndarray) -> np.ndarray | None:
     per rewritten frame instead, so an isolated flicker loses to the run around
     it. Returns None if the pins themselves are out of order.
     """
-    n, k = len(labels), len(ORDER)
-    seen = np.array([RANK[v] for v in labels])
+    rank = {step: i for i, step in enumerate(order)}
+    n, k = len(labels), len(order)
+    seen = np.array([rank[v] for v in labels])
     cost = np.ones((n, k))
     cost[np.arange(n), seen] = 0.0
     cost[pinned] = np.inf
@@ -219,7 +274,7 @@ def one_way(labels: np.ndarray, pinned: np.ndarray) -> np.ndarray | None:
     out = np.empty(n, object)
     j = int(np.argmin(best))
     for i in range(n - 1, -1, -1):
-        out[i] = ORDER[j]
+        out[i] = order[j]
         j = int(back[i][j])
     return out
 

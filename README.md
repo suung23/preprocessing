@@ -43,9 +43,50 @@ python3 manual_labels.py apply \
     --out    data/step_labels/260712_step_labels_final.jsonl
 ```
 
+### The 260830 in-vivo session
+
+A second session, four phases and no events, on its own labeller. The machinery
+around it — the manual file, the one-way check, `score`, `tune`, the review UI —
+is the same code, pointed at a different taxonomy with `--taxonomy 260830`.
+
+```bash
+export R=/data/rabbit_data/surgilogger_collected_data_260830_rabbit
+
+# 1. decide which episodes may be used, and record why  (rebuilds, not a list)
+python3 build_exclusions_260830.py --root $R
+
+# 2. derive the four phases                             (~2 min, no video needed)
+python3 label_steps_260830.py --root $R \
+    --out data/step_labels/260830_step_labels.jsonl
+
+# 3. review by eye  -> http://127.0.0.1:8765  (no transcode: the clips play as recorded)
+python3 label_ui.py --taxonomy 260830 --root $R \
+    --labels data/step_labels/260830_step_labels.jsonl \
+    --manual data/step_labels/260830_manual.json --all
+
+# 4. score the derivation against what you reviewed, then fit the thresholds
+python3 manual_labels.py --taxonomy 260830 score --root $R \
+    --src data/step_labels/260830_step_labels.jsonl \
+    --manual data/step_labels/260830_manual.json
+```
+
+    grasper_approach -> appendix_lift -> cut_approach -> appendix_cut
+                     (1) grasper grip  (2) cutter grip (3) cautery pedal
+
+882 usable episodes of 1012 recorded, 138.6 minutes. The cut is **read** from
+the electrocautery pedal rather than inferred from the cutter's advance, which
+is the one boundary 260712 could never ground. Boundaries 1 and 2 still carry
+260712's constants and have **not** been fitted on this session —
+`data/step_labels/260830_README.md` says what that means before you train on it,
+along with the 153 episodes whose jaw sensor died and need a boundary marked by
+eye.
+
 | file | what it does |
 | --- | --- |
 | [`label_steps_v3.py`](label_steps_v3.py) | derives every phase boundary from the two grip channels and the cutter's insertion depth |
+| [`label_steps_260830.py`](label_steps_260830.py) | the 260830 four-phase labeller; the cut comes off the cautery pedal |
+| [`session_260830.py`](session_260830.py) | that session's layout: episode-first MCU folders, per-section board-to-arm map, time-matched streams |
+| [`build_exclusions_260830.py`](build_exclusions_260830.py) | reconstructs the exclusion criteria and writes the usable set |
 | [`label_ui.py`](label_ui.py) | local browser UI: drag boundaries and event pins, auto-saving |
 | [`manual_labels.py`](manual_labels.py) | `seed` · `check` · `score` · `tune` · `apply` |
 | [`list_gaps.py`](list_gaps.py) | names the episodes missing an event, and separates the ones worth reviewing from the ones with no recording |

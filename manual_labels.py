@@ -43,18 +43,45 @@ from types import SimpleNamespace
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import label_steps_v3                                                    # noqa: E402
 from label_steps_v3 import (                                             # noqa: E402
     EVENTS, EVENT_BOUNDARY, ORDER, RANK, label_episode, read_board, runs,
     tuning_defaults,
 )
 
 DEFAULTS = tuning_defaults()          # read off the labeller's own parser
-KNOBS = ("move_hi", "move_lo", "dwell_s", "open_grip", "open_max_s",
-         "cut_advance_mm", "cut_approach_frac")
-GRID = dict(move_hi=[4.0, 5.0, 6.0, 8.0], move_lo=[2.0, 3.0, 4.0],
-            dwell_s=[0.10, 0.15, 0.30], open_grip=[45.0, 55.0, 65.0],
-            open_max_s=[1.5, 3.0, 5.0], cut_advance_mm=[8.0, 12.0, 20.0],
-            cut_approach_frac=[0.5, 0.6, 0.65, 0.75])
+TAXONOMY = label_steps_v3
+LEFT_KEY, RIGHT_KEY = label_steps_v3.LEFT_KEY, label_steps_v3.RIGHT_KEY
+
+TAXONOMIES = {"v3": "label_steps_v3", "260830": "label_steps_260830"}
+
+
+def use_taxonomy(name: str):
+    """Point this module, and everything importing from it, at one labeller.
+
+    The two sessions do not share a phase list, an arm naming, or an event set,
+    but they do share every piece of machinery around them -- the manual file
+    format, the one-way validation, the scoring, the review UI. Rebinding the
+    handful of names the machinery reads is what lets that machinery stay
+    single-copy instead of being forked per session.
+    """
+    global TAXONOMY, EVENTS, EVENT_BOUNDARY, ORDER, RANK, DEFAULTS
+    global label_episode, read_board, LEFT_KEY, RIGHT_KEY, GRID, KNOBS
+    mod = __import__(TAXONOMIES.get(name, name))
+    TAXONOMY = mod
+    EVENTS, EVENT_BOUNDARY = mod.EVENTS, mod.EVENT_BOUNDARY
+    ORDER, RANK = mod.ORDER, mod.RANK
+    label_episode, read_board = mod.label_episode, mod.read_board
+    LEFT_KEY, RIGHT_KEY = mod.LEFT_KEY, mod.RIGHT_KEY
+    DEFAULTS = mod.tuning_defaults()
+    GRID = dict(mod.TUNE_GRID)
+    KNOBS = tuple(GRID)
+    return mod
+# The searchable knobs come from the labeller, beside the parser they have to
+# agree with. The copy that used to live here had drifted: it named two v1/v2
+# knobs the current parser no longer has, so `tune` raised before it ran.
+GRID = dict(label_steps_v3.TUNE_GRID)
+KNOBS = tuple(GRID)
 
 
 def load_rows(path: Path) -> dict:
@@ -151,8 +178,8 @@ def reviewed(entries: list[dict]) -> list[dict]:
 
 def derive(row: dict, root: Path, params: dict) -> np.ndarray:
     a = SimpleNamespace(**{**DEFAULTS, **params})
-    left = read_board(root, "4_left_gripper", row["episode"])
-    right = read_board(root, "5_right_cutter", row["episode"])
+    left = read_board(root, LEFT_KEY, row["episode"])
+    right = read_board(root, RIGHT_KEY, row["episode"])
     labels, _ = label_episode(row, left, right, a)
     return labels
 
@@ -174,10 +201,16 @@ def cmd_seed(a: argparse.Namespace) -> int:
     picked = a.episode or []
     if not picked:
         keys = sorted(rows)
-        with_cut = [k for k in keys if rows[k].get("cut_event_t")]
-        with_grasp = [k for k in keys if rows[k].get("grasp_event_t")
-                      and not rows[k].get("cut_event_t")]
-        without = [k for k in keys if not rows[k].get("grasp_event_t")]
+        # How far the derivation got, read off the labels themselves rather
+        # than off a field only one session writes. An episode reaching the
+        # last phase exercises every boundary and is the most informative to
+        # review; one stuck on the first exercises none and is worth a couple
+        # of slots to see WHY.
+        reach = {k: {s["step"] for s in rows[k]["steps"]} for k in keys}
+        with_cut = [k for k in keys if ORDER[-1] in reach[k]]
+        with_grasp = [k for k in keys
+                      if ORDER[-1] not in reach[k] and len(reach[k]) > 1]
+        without = [k for k in keys if len(reach[k]) <= 1]
         # a spread rather than a prefix: the boundaries differ most between
         # short episodes and long ones
         take = lambda xs, n: [xs[round(i * (len(xs) - 1) / max(n - 1, 1))]
@@ -366,6 +399,8 @@ def cmd_tune(a: argparse.Namespace) -> int:
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--taxonomy", choices=sorted(TAXONOMIES), default="v3",
+                   help="which session's phase list to work in (default: 260712's)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("seed", help="write a starter manual file")
@@ -411,6 +446,7 @@ def main() -> int:
     t.set_defaults(fn=cmd_tune)
 
     a = p.parse_args()
+    use_taxonomy(a.taxonomy)
     return a.fn(a)
 
 
