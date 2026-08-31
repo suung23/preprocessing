@@ -324,8 +324,13 @@ def main() -> int:
         print(f"{k:<20}{found[k]:8d}{len(out) - found[k]:9d}")
     if hand:
         got = sum(1 for r in out if r["episode"] in hand)
-        print(f"\n{got} of the {len(hand)} hand-label episodes are in this file; "
-              f"their dead boundary is blank until the UI fills it in.")
+        print(f"\n{len(hand)} episode(s) have a dead jaw channel. "
+              + (f"{got} of them are in this file and their dead boundary is blank "
+                 f"until the UI fills it in."
+                 if got else
+                 "They are deferred to their own pass and are NOT in this file; "
+                 "`hand_label` in the exclusion file names them and says which "
+                 "boundary each one is missing."))
     return 0
 
 

@@ -100,6 +100,9 @@ def main() -> int:
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--out", type=Path, default=S.EXCLUDED_JSON)
     p.add_argument("--boards", type=Path, default=S.BOARDS_JSON)
+    p.add_argument("--with-grip-dead", action="store_true",
+                   help="keep the dead-jaw episodes in the review set instead of "
+                        "deferring them to their own pass")
     a = p.parse_args()
 
     sections = S.load_boards(a.boards)
@@ -146,11 +149,21 @@ def main() -> int:
                 rabbit_prep=sorted(RABBIT_PREP & set(eps)),
                 uwb=sorted(uwb), quality=sorted(quality),
                 no_cautery=sorted(no_cautery), grip_unrecoverable=sorted(grip_lost))
+    # A dead jaw channel is held back from the main review rather than mixed
+    # into it. Those episodes need a boundary invented from the video alone,
+    # which is a different job from checking a boundary the channels already
+    # placed -- different pace, different failure mode, and a reviewer who does
+    # both in one pass applies the looser standard to all of it. They are still
+    # named in `hand_label`, so the separate pass has its list.
+    if not a.with_grip_dead:
+        excl["grip_dead_deferred"] = sorted(hand)
     dropped = {e for v in excl.values() for e in v}
     usable = sorted(set(eps) - dropped)
     out = dict(session="260830", total=len(eps), criteria=dict(
         max_fused_loss_pct=MAX_FUSED_LOSS, min_video_coverage=MIN_VIDEO_COVERAGE,
-        stream_match="nearest stem within 3 s (recorder clocks differ)"),
+        stream_match="nearest stem within 3 s (recorder clocks differ)",
+        grip_dead="deferred to a separate pass" if not a.with_grip_dead
+                  else "included, to be marked by eye"),
         exclude=excl, grip_unrecoverable_why=grip_lost,
         hand_label=hand, usable=usable)
     a.out.parent.mkdir(parents=True, exist_ok=True)
@@ -162,7 +175,8 @@ def main() -> int:
         print(f"{'  - ' + k:28s}{len(v):7d}")
     print(f"{'usable':28s}{len(usable):7d}")
     c = collections.Counter(tuple(v) for v in hand.values())
-    print(f"{'  needing a hand mark':28s}{len(hand):7d}")
+    where = "in this set" if a.with_grip_dead else "deferred, listed in hand_label"
+    print(f"{'  dead jaw, ' + where:28s}{len(hand):7d}")
     for k, n in sorted(c.items()):
         print(f"{'      ' + '+'.join(k):28s}{n:7d}")
     print(f"\n-> {a.out}")

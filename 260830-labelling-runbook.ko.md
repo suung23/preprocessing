@@ -14,6 +14,10 @@ GUI를 띄우는 것이 목표입니다. 순서대로 실행하고, 각 단계�
 2026-08-30 in-vivo 토끼 충수절제술, 1,012 에피소드 녹화. 라벨은 **4 phase,
 event 없음**, 한 방향으로만 진행합니다.
 
+이 pass의 대상은 **양쪽 집게 센서가 살아 있는 729개**입니다. 센서가 죽어 경계를
+영상만으로 만들어야 하는 153개는 **별도 pass로 분리**되어 이 세트에 들어 있지
+않습니다 (`260830_excluded.json`의 `hand_label`이 그 목록입니다).
+
 ```
 grasper_approach -> appendix_lift -> cut_approach -> appendix_cut
                  (1)              (2)             (3)
@@ -160,12 +164,16 @@ recorded                       1012
   - quality                      69
   - no_cautery                   47
   - grip_unrecoverable            3
-usable                          882
-  needing a hand mark           153
+  - grip_dead_deferred          153
+usable                          729
+  dead jaw, deferred, listed in hand_label    153
       boundary_1_lift           142
       boundary_1_lift+boundary_2_cut_approach      1
       boundary_2_cut_approach     10
 ```
+
+센서가 죽은 153개를 **이 pass에 포함**하려면 `--with-grip-dead`를 붙입니다.
+기본은 분리입니다.
 
 `data/step_labels/260830_excluded.json`이 생깁니다.
 
@@ -182,22 +190,22 @@ python3 label_steps_260830.py --root "$R" \
 **확인**
 
 ```
-882 episode(s) -> data/step_labels/260830_step_labels.jsonl
+729 episode(s) -> data/step_labels/260830_step_labels.jsonl
 
 phase                  seconds   share  episodes
-grasper_approach          1761   21.2%       870
-appendix_lift              834   10.0%       628
-cut_approach              2813   33.8%       857
-appendix_cut              2910   35.0%       879
+grasper_approach          1423   19.8%       717
+appendix_lift              832   11.6%       627
+cut_approach              2466   34.3%       715
+appendix_cut              2470   34.3%       726
 
 boundary               found  missing
-appendix_lift            682      200
-cut_approach             857       25
-appendix_cut             879        3
+appendix_lift            681       48
+cut_approach             715       14
+appendix_cut             726        3
 ```
 
-`appendix_lift` 결측 200개 중 143개는 **센서가 죽어 손으로 찍을 예정**인
-것이고, 57개가 규칙이 못 찾은 것입니다. 정상입니다.
+결측은 규칙이 못 찾은 것이고 작업자가 영상으로 채웁니다. 센서 고장분은 이미
+빠져 있으므로 여기 섞이지 않습니다.
 
 ### 4.3 검수 파일 만들기
 
@@ -207,7 +215,7 @@ python3 manual_labels.py --taxonomy 260830 seed \
     --out    data/step_labels/260830_manual.json
 ```
 
-**확인** — `880 episodes in ... (880 awaiting review)`
+**확인** — `727 episodes in ... (727 awaiting review)`
 
 ---
 
@@ -220,7 +228,7 @@ python3 label_ui.py --taxonomy 260830 --root "$R" \
 ```
 
 ```
-882 episodes, 880 in data/step_labels/260830_manual.json
+729 episodes, 727 in data/step_labels/260830_manual.json
 -> http://127.0.0.1:8765    every edit saves itself
 ```
 
@@ -268,56 +276,46 @@ ssh -L 8765:127.0.0.1:8765 <사용자>@<그 PC>
 phase 번호: `1` = `grasper_approach`, `2` = `appendix_lift`,
 `3` = `cut_approach`, `4` = `appendix_cut`.
 
-### 손라벨 153개
+### 센서가 죽은 153개는 이 pass에 없습니다
 
-센서가 죽어 규칙이 경계를 못 놓은 에피소드입니다. **조는 영상에 멀쩡히
-보입니다** — 홀센서가 정상 대역을 벗어나 상수로 고정된 것뿐이라, 눈으로 찍는 게
-유일한 방법입니다(채널로 복구하는 방법은 없습니다. `data/step_labels/260830_README.md`
-참조).
+집게 센서가 상수로 고정돼 경계를 영상만으로 만들어야 하는 에피소드입니다.
+채우는 작업의 성격이 달라(있는 경계를 확인하는 것이 아니라 없는 경계를 만드는
+것) **별도 pass로 분리**되어 있습니다. 목록과 각각 어느 경계가 비었는지는
+`260830_excluded.json`의 `hand_label`에 있습니다:
 
-- 142개: 그래스퍼가 닫히는 순간에 <kbd>2</kbd>
-- 10개: 커터가 열리기 시작하는 순간에 <kbd>3</kbd>
-- 1개(`20260830_131550`): 둘 다
+| 개수 | 비어 있는 경계 |
+| --- | --- |
+| 142 | `appendix_lift` |
+| 10 | `cut_approach` |
+| 1 | 둘 다 (`20260830_131550`) |
 
-나머지 경계는 이미 채워져 있으니 건드리지 마세요.
-
----
-
-## 7. 상수 적합 (GUI)
-
-<kbd>t</kbd> 또는 헤더의 **constants** 버튼.
-
-경계 (1)과 (2)의 상수는 **260712 값을 그대로 쓰고 있고 이 세션에서 검증된 적이
-없습니다.** 다른 조직, 다른 센서, 다른 술자입니다. 이 적합이 끝나기 전의 라벨로
-학습하지 마세요.
-
-**순서**
-
-1. **먼저 20개쯤 실제로 검수합니다.** 경계를 옮기고 <kbd>r</kbd>.
-   → 도출값을 그대로 둔 채 <kbd>r</kbd>만 누르면 채점이 100%로 나옵니다.
-     자기 자신과 비교하는 것이라 아무 의미가 없습니다.
-2. 상수를 끌어 봅니다. **노란 점선**이 그 설정에서의 경계이고, 바로 위가 내가
-   찍은 마크입니다. 기본값에서 벗어난 항목은 주황색이 됩니다.
-3. **score against reviewed** — 경계별 오차를 프레임 단위, 부호 포함으로.
-   `+18 f`는 도출이 18프레임 **늦다**는 뜻입니다.
-4. **fit (coordinate search)** — 절반으로 맞추고 나머지 절반으로 채점합니다.
-   어느 상수가 점수를 올렸는지 경로가 같이 나옵니다.
-   → **`held` 점수가 같이 올라야 합니다.** `fit`만 오르면 과적합이니 그 결과는
-     버리고 검수를 더 하세요.
-5. **re-derive all** — 확정한 상수로 라벨 파일을 다시 씁니다.
-   검수·제외한 에피소드는 **건드리지 않습니다.**
-6. 3~5를 반복합니다.
-
-상수는 경계별로 묶여 있습니다. `appendix_lift`가 어긋나면 그 그룹만 만지세요.
-`appendix_cut`은 페달에서 직접 읽으므로 **조정할 상수가 없습니다.**
+그 pass를 돌릴 때는 `build_exclusions_260830.py --with-grip-dead`로 다시 만든 뒤
+같은 GUI를 씁니다.
 
 ---
+
+## 7. 상수는 적합하지 않습니다 — 전량 수작업
+
+경계 (1)과 (2)를 계산하는 상수는 **260712 세션에서 맞춘 값을 그대로 쓰고
+있고 이 세션에서 검증된 적이 없습니다.** 다른 조직, 다른 센서, 다른 술자입니다.
+
+이 pass에서는 그 상수를 다시 맞추지 않습니다. 대신 **729개를 전부 사람이
+확인합니다.** 따라서:
+
+- 화면에 미리 그려진 경계는 **참고용 초안**이고 정답이 아닙니다.
+- 작업자가 눈으로 확인하고 <kbd>r</kbd>을 누른 것만 최종 결과가 됩니다.
+- 확인하지 않고 넘긴 에피소드는 검증되지 않은 채로 남습니다.
+
+> GUI에 상수 조정 패널(<kbd>t</kbd>)이 있지만 **이 pass에서는 쓰지 않습니다.**
+> 만졌다면 **re-derive all을 누르지 마세요** — 아직 확인하지 않은 에피소드의
+> 초안이 통째로 바뀝니다. (이미 <kbd>r</kbd>로 확인한 것은 재도출이 건드리지
+> 않습니다.)
 
 ## 8. 결과 파일
 
 | 파일 | 내용 |
 | --- | --- |
-| `data/step_labels/260830_excluded.json` | 제외 사유별 목록, 손라벨 대상, 가용 882개 |
+| `data/step_labels/260830_excluded.json` | 제외 사유별 목록, 별도 pass로 뺀 153개, 가용 729개 |
 | `data/step_labels/260830_boards.json` | 구간별 보드→팔 매핑 (수정 금지, 영상으로 확인된 값) |
 | `data/step_labels/260830_step_labels.jsonl` | 도출 라벨 (재도출하면 갱신됨) |
 | `data/step_labels/260830_manual.json` | 검수 결과 (편집할 때마다 자동 저장) |
