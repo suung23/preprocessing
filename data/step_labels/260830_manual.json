@@ -2,13 +2,13 @@
   {
     "episode": "20260830_131550",
     "reviewed": true,
-    "excluded": false,
+    "excluded": true,
     "frames": 838,
     "note": "",
     "events": {},
     "marks": [
     [    0, "grasper_approach"],
-    [   37, "appendix_cut"]
+    [  828, "appendix_cut"]
     ]
   },
   {
@@ -27,15 +27,17 @@
   },
   {
     "episode": "20260830_140712",
-    "reviewed": false,
+    "reviewed": true,
     "excluded": false,
     "frames": 534,
     "note": "",
     "events": {},
     "marks": [
     [    0, "grasper_approach"],
-    [   88, "cut_approach"],
-    [  285, "appendix_cut"]
+    [    2, "grasper_approach"],
+    [   81, "appendix_lift"],
+    [  133, "cut_approach"],
+    [  201, "appendix_cut"]
     ]
   },
   {
@@ -152,13 +154,14 @@
   },
   {
     "episode": "20260830_142011",
-    "reviewed": false,
+    "reviewed": true,
     "excluded": false,
     "frames": 354,
     "note": "",
     "events": {},
     "marks": [
     [    0, "grasper_approach"],
+    [   12, "grasper_approach"],
     [  119, "cut_approach"],
     [  211, "appendix_cut"]
     ]
